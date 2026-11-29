@@ -23,7 +23,7 @@ import {
   type ConfigSchemaResponse,
 } from "../../config/schema.js";
 import { extractDeliveryInfo } from "../../config/sessions.js";
-import type { OpenClawConfig } from "../../config/types.openclaw.js";
+import type { ConfigFileSnapshot, OpenClawConfig } from "../../config/types.openclaw.js";
 import {
   formatDoctorNonInteractiveHint,
   type RestartSentinelPayload,
@@ -53,6 +53,30 @@ import { resolveBaseHashParam } from "./base-hash.js";
 import { parseRestartRequestParams } from "./restart-request.js";
 import type { GatewayRequestHandlers, RespondFn } from "./types.js";
 import { assertValidParams } from "./validation.js";
+
+const CONFIG_REVISION_HASH_SCOPE = "operator.admin";
+
+/**
+ * `config.get` is available to `operator.read` and `operator.write`, but the
+ * snapshot hash is SHA-256 of the unredacted file. A caller who can reconstruct
+ * the redacted raw text can test password guesses offline. Keep the hash for
+ * admin writers, who need it as the config.set base hash, and drop it otherwise.
+ */
+export function redactConfigGetSnapshotForClient(
+  snapshot: ConfigFileSnapshot,
+  uiHints: Parameters<typeof redactConfigSnapshot>[1],
+  scopes: readonly string[] | undefined,
+): ConfigFileSnapshot {
+  const redacted = redactConfigSnapshot(snapshot, uiHints);
+  if (scopes?.includes(CONFIG_REVISION_HASH_SCOPE)) {
+    return redacted;
+  }
+  if (!redacted.hash) {
+    return redacted;
+  }
+  const { hash: _hash, ...rest } = redacted;
+  return rest;
+}
 
 function requireConfigBaseHash(
   params: unknown,
@@ -259,13 +283,22 @@ function loadSchemaWithPlugins(): ConfigSchemaResponse {
 }
 
 export const configHandlers: GatewayRequestHandlers = {
-  "config.get": async ({ params, respond }) => {
+  "config.get": async ({ params, respond, client }) => {
     if (!assertValidParams(params, validateConfigGetParams, "config.get", respond)) {
       return;
     }
     const snapshot = await readConfigFileSnapshot();
     const schema = loadSchemaWithPlugins();
-    respond(true, redactConfigSnapshot(snapshot, schema.uiHints), undefined);
+    const scopes = client?.connect.scopes;
+    respond(
+      true,
+      redactConfigGetSnapshotForClient(
+        snapshot,
+        schema.uiHints,
+        Array.isArray(scopes) ? scopes : undefined,
+      ),
+      undefined,
+    );
   },
   "config.schema": ({ params, respond }) => {
     if (!assertValidParams(params, validateConfigSchemaParams, "config.schema", respond)) {
