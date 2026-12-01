@@ -367,9 +367,9 @@ export const FIELD_HELP: Record<string, string> = {
   "agents.list[].sandbox.docker.dangerouslyAllowContainerNamespaceJoin":
     "Per-agent DANGEROUS override for container namespace joins in sandbox Docker network mode.",
   "agents.defaults.sandbox.browser.cdpSourceRange":
-    "Optional CIDR allowlist for container-edge CDP ingress (for example 172.21.0.1/32).",
+    "Optional CIDR allowlist for container-edge CDP ingress (for example 172.21.0.1/32). When unset on a bridge network, OpenClaw derives the Docker gateway /32 and refuses to relay CDP without a range.",
   "agents.list[].sandbox.browser.cdpSourceRange":
-    "Per-agent override for CDP source CIDR allowlist.",
+    "Per-agent override for CDP source CIDR allowlist. When unset, the gateway /32 is derived for bridge networks.",
   "gateway.controlUi.basePath":
     "Optional URL prefix where the Control UI is served (e.g. /openclaw).",
   "gateway.controlUi.root":
