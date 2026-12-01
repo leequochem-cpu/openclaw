@@ -18,6 +18,8 @@ import {
   execDocker,
   readDockerContainerEnvVar,
   readDockerContainerLabel,
+  readDockerNetworkDriver,
+  readDockerNetworkGateway,
   readDockerPort,
 } from "./docker.js";
 import {
@@ -94,6 +96,37 @@ function buildSandboxBrowserResolvedConfig(params: {
       },
     },
   };
+}
+
+async function resolveEffectiveCdpSourceRange(params: {
+  network: string;
+  configuredRange: string | undefined;
+}): Promise<string> {
+  const configured = params.configuredRange?.trim();
+  if (configured) {
+    return configured;
+  }
+  // network=none has no IPAM gateway and no peer containers. Loopback keeps
+  // the relay from accepting non-local packets if the entrypoint still starts.
+  if (params.network.trim().toLowerCase() === "none") {
+    return "127.0.0.1/32";
+  }
+  // Only auto-derive for bridge-style networks, where published CDP traffic
+  // comes from the Docker gateway. macvlan/ipvlan/overlay can arrive from
+  // other source IPs and must set cdpSourceRange explicitly.
+  const driver = await readDockerNetworkDriver(params.network);
+  const isBridgeLike = !driver || driver === "bridge";
+  if (isBridgeLike) {
+    const gateway = await readDockerNetworkGateway(params.network);
+    // The relay binds IPv4. An IPv6 CIDR would reject the gateway's IPv4 packets.
+    if (gateway && !gateway.includes(":")) {
+      return `${gateway}/32`;
+    }
+  }
+  throw new Error(
+    `Cannot derive CDP source range for sandbox browser on network "${params.network}". ` +
+      `Set agents.defaults.sandbox.browser.cdpSourceRange explicitly.`,
+  );
 }
 
 async function ensureSandboxBrowserImage(image: string) {
@@ -222,6 +255,10 @@ export async function ensureSandboxBrowser(params: {
       allowContainerNamespaceJoin: browserDockerCfg.dangerouslyAllowContainerNamespaceJoin === true,
     });
     await ensureSandboxBrowserImage(browserImage);
+    const effectiveCdpSourceRange = await resolveEffectiveCdpSourceRange({
+      network: browserDockerCfg.network,
+      configuredRange: cdpSourceRange,
+    });
     const args = buildSandboxCreateArgs({
       name: containerName,
       cfg: browserDockerCfg,
@@ -253,9 +290,7 @@ export async function ensureSandboxBrowser(params: {
     args.push("-e", `OPENCLAW_BROWSER_HEADLESS=${params.cfg.browser.headless ? "1" : "0"}`);
     args.push("-e", `OPENCLAW_BROWSER_ENABLE_NOVNC=${params.cfg.browser.enableNoVnc ? "1" : "0"}`);
     args.push("-e", `OPENCLAW_BROWSER_CDP_PORT=${params.cfg.browser.cdpPort}`);
-    if (cdpSourceRange) {
-      args.push("-e", `${CDP_SOURCE_RANGE_ENV_KEY}=${cdpSourceRange}`);
-    }
+    args.push("-e", `${CDP_SOURCE_RANGE_ENV_KEY}=${effectiveCdpSourceRange}`);
     args.push("-e", `OPENCLAW_BROWSER_VNC_PORT=${params.cfg.browser.vncPort}`);
     args.push("-e", `OPENCLAW_BROWSER_NOVNC_PORT=${params.cfg.browser.noVncPort}`);
     // Chromium's setuid/namespace sandbox cannot work inside Docker containers

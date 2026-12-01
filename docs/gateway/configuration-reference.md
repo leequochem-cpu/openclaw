@@ -1218,7 +1218,7 @@ noVNC observer access uses VNC auth by default and OpenClaw emits a short-lived 
 
 - `allowHostControl: false` (default) blocks sandboxed sessions from targeting the host browser.
 - `network` defaults to `openclaw-sandbox-browser` (dedicated bridge network). Set to `bridge` only when you explicitly want global bridge connectivity.
-- `cdpSourceRange` optionally restricts CDP ingress at the container edge to a CIDR range (for example `172.21.0.1/32`).
+- `cdpSourceRange` optionally overrides CDP ingress at the container edge. When unset on a bridge network, OpenClaw allows only the Docker gateway (`<gateway>/32`) and refuses to start the CDP relay without a range. Non-bridge drivers must set this explicitly.
 - `sandbox.browser.binds` mounts additional host directories into the sandbox browser container only. When set (including `[]`), it replaces `docker.binds` for the browser container.
 - Launch defaults are defined in `scripts/sandbox-browser-entrypoint.sh` and tuned for container hosts:
   - `--remote-debugging-address=127.0.0.1`

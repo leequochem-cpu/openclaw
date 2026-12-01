@@ -1087,60 +1087,37 @@ description: test skill
     );
   });
 
-  it("checks sandbox browser bridge-network restrictions", async () => {
-    const cases: Array<{
-      name: string;
-      cfg: OpenClawConfig;
-      expectedPresent: boolean;
-      expectedSeverity?: "warn";
-      detailIncludes?: string;
-    }> = [
+  it("does not warn about unset cdpSourceRange because runtime derives it", async () => {
+    const cases: OpenClawConfig[] = [
       {
-        name: "bridge without cdpSourceRange",
-        cfg: {
-          agents: {
-            defaults: {
-              sandbox: {
-                mode: "all",
-                browser: { enabled: true, network: "bridge" },
-              },
+        agents: {
+          defaults: {
+            sandbox: {
+              mode: "all",
+              browser: { enabled: true, network: "bridge" },
             },
           },
         },
-        expectedPresent: true,
-        expectedSeverity: "warn",
-        detailIncludes: "agents.defaults.sandbox.browser",
       },
       {
-        name: "dedicated default network",
-        cfg: {
-          agents: {
-            defaults: {
-              sandbox: {
-                mode: "all",
-                browser: { enabled: true },
-              },
+        agents: {
+          defaults: {
+            sandbox: {
+              mode: "all",
+              browser: { enabled: true },
             },
           },
         },
-        expectedPresent: false,
       },
     ];
-    await Promise.all(
-      cases.map(async (testCase) => {
-        const res = await audit(testCase.cfg);
-        const finding = res.findings.find(
-          (f) => f.checkId === "sandbox.browser_cdp_bridge_unrestricted",
-        );
-        expect(Boolean(finding), testCase.name).toBe(testCase.expectedPresent);
-        if (testCase.expectedPresent) {
-          expect(finding?.severity, testCase.name).toBe(testCase.expectedSeverity);
-          if (testCase.detailIncludes) {
-            expect(finding?.detail, testCase.name).toContain(testCase.detailIncludes);
-          }
-        }
-      }),
-    );
+    for (const cfg of cases) {
+      const res = await audit(cfg);
+      expect(
+        res.findings.some(
+          (finding) => finding.checkId === "sandbox.browser_cdp_bridge_unrestricted",
+        ),
+      ).toBe(false);
+    }
   });
 
   it("flags ineffective gateway.nodes.denyCommands entries", async () => {
