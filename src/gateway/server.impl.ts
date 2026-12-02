@@ -64,6 +64,7 @@ import {
 } from "../secrets/runtime.js";
 import { runOnboardingWizard } from "../wizard/onboarding.js";
 import { createAuthRateLimiter, type AuthRateLimiter } from "./auth-rate-limit.js";
+import { resolveGatewayAuth } from "./auth.js";
 import { startChannelHealthMonitor } from "./channel-health-monitor.js";
 import { startGatewayConfigReloader } from "./config-reload.js";
 import type { ControlUiRootState } from "./control-ui.js";
@@ -509,6 +510,27 @@ export async function startGatewayServer(
     tailscaleConfig,
     tailscaleMode,
   } = runtimeConfig;
+  // HTTP and WebSocket auth close over this object. SecretRef rotation updates the
+  // runtime snapshot without restarting, so refresh the same object in place.
+  const syncResolvedGatewayAuthFromActiveSnapshot = () => {
+    const cfg = getActiveSecretsRuntimeSnapshot()?.config ?? loadConfig();
+    const tailscaleMode = mergeGatewayTailscaleConfig(
+      cfg.gateway?.tailscale ?? {},
+      opts.tailscale ?? {},
+    ).mode;
+    const next = resolveGatewayAuth({
+      authConfig: cfg.gateway?.auth,
+      authOverride: opts.auth,
+      env: process.env,
+      tailscaleMode: tailscaleMode ?? "off",
+    });
+    resolvedAuth.mode = next.mode;
+    resolvedAuth.modeSource = next.modeSource;
+    resolvedAuth.token = next.token;
+    resolvedAuth.password = next.password;
+    resolvedAuth.allowTailscale = next.allowTailscale;
+    resolvedAuth.trustedProxy = next.trustedProxy;
+  };
   let hooksConfig = runtimeConfig.hooksConfig;
   const canvasHostEnabled = runtimeConfig.canvasHostEnabled;
 
@@ -784,6 +806,7 @@ export async function startGatewayServer(
         reason: "reload",
         activate: true,
       });
+      syncResolvedGatewayAuthFromActiveSnapshot();
       return { warningCount: prepared.warnings.length };
     },
     resolveSecrets: async ({ commandName, targetIds }) => {
@@ -978,6 +1001,7 @@ export async function startGatewayServer(
               reason: "reload",
               activate: true,
             });
+            syncResolvedGatewayAuthFromActiveSnapshot();
             try {
               await applyHotReload(plan, prepared.config);
             } catch (err) {
@@ -986,6 +1010,7 @@ export async function startGatewayServer(
               } else {
                 clearSecretsRuntimeSnapshot();
               }
+              syncResolvedGatewayAuthFromActiveSnapshot();
               throw err;
             }
           },
