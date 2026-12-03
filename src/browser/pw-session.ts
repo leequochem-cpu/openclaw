@@ -15,6 +15,7 @@ import { normalizeCdpWsUrl } from "./cdp.js";
 import { getChromeWebSocketUrl } from "./chrome.js";
 import {
   assertBrowserNavigationAllowed,
+  assertBrowserNavigationRedirectChainAllowed,
   assertBrowserNavigationResultAllowed,
   withBrowserNavigationPolicy,
 } from "./navigation-guard.js";
@@ -763,13 +764,24 @@ export async function createPageViaPlaywright(opts: {
       url: targetUrl,
       ...navigationPolicy,
     });
-    await page.goto(targetUrl, { timeout: 30_000 }).catch(() => {
+    const response = await page.goto(targetUrl, { timeout: 30_000 }).catch(() => {
       // Navigation might fail for some URLs, but page is still created
+      return null;
     });
-    await assertBrowserNavigationResultAllowed({
-      url: page.url(),
-      ...navigationPolicy,
-    });
+    try {
+      await assertBrowserNavigationRedirectChainAllowed({
+        request: response?.request(),
+        ...navigationPolicy,
+      });
+      await assertBrowserNavigationResultAllowed({
+        url: page.url(),
+        ...navigationPolicy,
+      });
+    } catch (error) {
+      // Drop the blocked document before the caller can snapshot this page.
+      await page.goto("about:blank", { timeout: 1_000 }).catch(() => {});
+      throw error;
+    }
   }
 
   // Get the targetId for this page
