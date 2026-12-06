@@ -525,10 +525,13 @@ export async function ensureDeviceToken(params: {
       return null;
     }
     const { device, role, tokens, existing } = context;
-    if (existing && !existing.revokedAtMs) {
-      if (roleScopesAllow({ role, requestedScopes, allowedScopes: existing.scopes })) {
-        return existing;
-      }
+    // Revocation sticks until a new pairing approval. Reconnect and
+    // pairing-scoped rotation must not mint a replacement token.
+    if (existing?.revokedAtMs) {
+      return null;
+    }
+    if (existing && roleScopesAllow({ role, requestedScopes, allowedScopes: existing.scopes })) {
+      return existing;
     }
     const now = Date.now();
     const next = buildDeviceAuthToken({
@@ -586,6 +589,9 @@ export async function rotateDeviceToken(params: {
       return null;
     }
     const { device, role, tokens, existing } = context;
+    if (existing?.revokedAtMs) {
+      return null;
+    }
     const requestedScopes = normalizeDeviceAuthScopes(
       params.scopes ?? existing?.scopes ?? device.scopes,
     );
