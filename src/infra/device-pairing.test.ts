@@ -5,9 +5,11 @@ import { describe, expect, test } from "vitest";
 import {
   approveDevicePairing,
   clearDevicePairing,
+  ensureDeviceToken,
   getPairedDevice,
   removePairedDevice,
   requestDevicePairing,
+  revokeDeviceToken,
   rotateDeviceToken,
   verifyDeviceToken,
 } from "./device-pairing.js";
@@ -158,6 +160,77 @@ describe("device pairing tokens", () => {
     expect(paired?.scopes).toEqual(["operator.admin"]);
     expect(paired?.approvedScopes).toEqual(["operator.admin"]);
     expect(paired?.tokens?.operator?.scopes).toEqual(["operator.admin"]);
+  });
+
+  test("keeps a revoked node token dead across ensure and rotate until re-approval", async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), "openclaw-device-pairing-"));
+    const pending = await requestDevicePairing(
+      {
+        deviceId: "device-node",
+        publicKey: "public-key-node",
+        role: "node",
+        scopes: [],
+      },
+      baseDir,
+    );
+    await approveDevicePairing(pending.request.requestId, baseDir);
+    const before = await getPairedDevice("device-node", baseDir);
+    const token = requireToken(before?.tokens?.node?.token);
+
+    await revokeDeviceToken({ deviceId: "device-node", role: "node", baseDir });
+
+    await expect(
+      ensureDeviceToken({
+        deviceId: "device-node",
+        role: "node",
+        scopes: [],
+        baseDir,
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      rotateDeviceToken({
+        deviceId: "device-node",
+        role: "node",
+        baseDir,
+      }),
+    ).resolves.toBeNull();
+
+    const revoked = await getPairedDevice("device-node", baseDir);
+    expect(revoked?.tokens?.node?.token).toBe(token);
+    expect(revoked?.tokens?.node?.revokedAtMs).toEqual(expect.any(Number));
+    await expect(
+      verifyDeviceToken({
+        deviceId: "device-node",
+        token,
+        role: "node",
+        scopes: [],
+        baseDir,
+      }),
+    ).resolves.toEqual({ ok: false, reason: "token-revoked" });
+
+    const repair = await requestDevicePairing(
+      {
+        deviceId: "device-node",
+        publicKey: "public-key-node",
+        role: "node",
+        scopes: [],
+      },
+      baseDir,
+    );
+    await approveDevicePairing(repair.request.requestId, baseDir);
+    const repaired = await getPairedDevice("device-node", baseDir);
+    const repairedToken = requireToken(repaired?.tokens?.node?.token);
+    expect(repairedToken).not.toBe(token);
+    expect(repaired?.tokens?.node?.revokedAtMs).toBeUndefined();
+    await expect(
+      verifyDeviceToken({
+        deviceId: "device-node",
+        token: repairedToken,
+        role: "node",
+        scopes: [],
+        baseDir,
+      }),
+    ).resolves.toEqual({ ok: true });
   });
 
   test("rejects scope escalation when rotating a token and leaves state unchanged", async () => {
