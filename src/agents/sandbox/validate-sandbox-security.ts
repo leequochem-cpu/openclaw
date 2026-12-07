@@ -111,6 +111,11 @@ export function getBlockedReasonForSourcePath(sourceNormalized: string): Blocked
     if (sourceNormalized === blocked || sourceNormalized.startsWith(blocked + "/")) {
       return { kind: "targets", blockedPath: blocked };
     }
+    // A parent source such as /var covers blocked descendants (/var/run, the
+    // Docker socket) even when the source path itself is not on the denylist.
+    if (blocked.startsWith(sourceNormalized + "/")) {
+      return { kind: "covers", blockedPath: blocked };
+    }
   }
 
   return null;

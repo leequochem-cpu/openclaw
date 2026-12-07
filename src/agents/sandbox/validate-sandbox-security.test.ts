@@ -23,8 +23,13 @@ describe("getBlockedBindReason", () => {
     );
   });
 
-  it("does not block /var by default", () => {
-    expect(getBlockedBindReason("/var:/var")).toBeNull();
+  it("blocks parent sources that cover blocked descendants", () => {
+    expect(getBlockedBindReason("/var:/var")).toEqual(
+      expect.objectContaining({ kind: "covers", blockedPath: "/var/run" }),
+    );
+    expect(getBlockedBindReason("/private:/private")).toEqual(
+      expect.objectContaining({ kind: "covers", blockedPath: "/private/etc" }),
+    );
   });
 });
 
@@ -98,8 +103,17 @@ describe("validateBindMounts", () => {
     }
   });
 
-  it("allows parent mounts that are not blocked", () => {
-    expect(() => validateBindMounts(["/var:/var"])).not.toThrow();
+  it("allows parent mounts that do not cover blocked descendants", () => {
+    expect(() => validateBindMounts(["/var/data:/data"])).not.toThrow();
+    expect(() => validateBindMounts(["/opt/myapp:/opt/myapp"])).not.toThrow();
+  });
+
+  it("blocks parent mounts that cover blocked descendants even inside an allowed root", () => {
+    expect(() =>
+      validateBindMounts(["/var:/var"], {
+        allowedSourceRoots: ["/var"],
+      }),
+    ).toThrow(/covers blocked path "\/var\/run"/);
   });
 
   it("blocks symlink escapes into blocked directories", () => {
