@@ -218,8 +218,8 @@ export async function processGatewayAllowlist(
             platform: process.platform,
           });
           for (const pattern of patterns) {
-            if (pattern) {
-              addAllowlistEntry(approvals.file, params.agentId, pattern);
+            if (pattern.pattern) {
+              addAllowlistEntry(approvals.file, params.agentId, pattern.pattern, pattern.args);
             }
           }
         }

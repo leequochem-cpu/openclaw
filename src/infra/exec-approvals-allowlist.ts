@@ -224,21 +224,25 @@ function evaluateSegments(
       candidatePath && segment.resolution
         ? { ...segment.resolution, resolvedPath: candidatePath }
         : segment.resolution;
-    const executableMatch = matchAllowlist(params.allowlist, candidateResolution);
+    const executableMatch = matchAllowlist(params.allowlist, candidateResolution, effectiveArgv);
     const inlineCommand = extractShellWrapperInlineCommand(allowlistSegment.argv);
-    const shellScriptCandidatePath =
+    const shellScriptCandidate =
       inlineCommand === null
-        ? resolveShellWrapperScriptCandidatePath({
+        ? resolveShellWrapperScriptCandidate({
             segment: allowlistSegment,
             cwd: params.cwd,
           })
         : undefined;
-    const shellScriptMatch = shellScriptCandidatePath
-      ? matchAllowlist(params.allowlist, {
-          rawExecutable: shellScriptCandidatePath,
-          resolvedPath: shellScriptCandidatePath,
-          executableName: path.basename(shellScriptCandidatePath),
-        })
+    const shellScriptMatch = shellScriptCandidate
+      ? matchAllowlist(
+          params.allowlist,
+          {
+            rawExecutable: shellScriptCandidate.path,
+            resolvedPath: shellScriptCandidate.path,
+            executableName: path.basename(shellScriptCandidate.path),
+          },
+          [shellScriptCandidate.path, ...shellScriptCandidate.args],
+        )
       : null;
     const match = executableMatch ?? shellScriptMatch;
     if (match) {
@@ -357,10 +361,10 @@ const SHELL_WRAPPER_OPTIONS_WITH_VALUE = new Set([
   "--startup-file",
 ]);
 
-function resolveShellWrapperScriptCandidatePath(params: {
+function resolveShellWrapperScriptCandidate(params: {
   segment: ExecCommandSegment;
   cwd?: string;
-}): string | undefined {
+}): { path: string; args: string[] } | undefined {
   if (!isShellWrapperSegment(params.segment)) {
     return undefined;
   }
@@ -405,13 +409,34 @@ function resolveShellWrapperScriptCandidatePath(params: {
   if (!scriptToken) {
     return undefined;
   }
-  if (path.isAbsolute(scriptToken)) {
-    return scriptToken;
-  }
+  const scriptPath = path.isAbsolute(scriptToken)
+    ? scriptToken
+    : path.resolve(
+        params.cwd && params.cwd.trim().length > 0 ? params.cwd : process.cwd(),
+        scriptToken.startsWith("~") ? expandHomePrefix(scriptToken) : scriptToken,
+      );
+  return { path: scriptPath, args: argv.slice(idx + 1) };
+}
 
-  const expanded = scriptToken.startsWith("~") ? expandHomePrefix(scriptToken) : scriptToken;
-  const base = params.cwd && params.cwd.trim().length > 0 ? params.cwd : process.cwd();
-  return path.resolve(base, expanded);
+export type AllowAlwaysPattern = {
+  pattern: string;
+  /** Arguments after the executable. Empty means this exact no-argument command. */
+  args: string[];
+};
+
+function allowAlwaysGrantKey(pattern: string, args: readonly string[]): string {
+  return JSON.stringify([pattern, ...args]);
+}
+
+function addAllowAlwaysGrant(
+  out: Map<string, AllowAlwaysPattern>,
+  pattern: string,
+  args: readonly string[],
+) {
+  const key = allowAlwaysGrantKey(pattern, args);
+  if (!out.has(key)) {
+    out.set(key, { pattern, args: [...args] });
+  }
 }
 
 function collectAllowAlwaysPatterns(params: {
@@ -420,7 +445,7 @@ function collectAllowAlwaysPatterns(params: {
   env?: NodeJS.ProcessEnv;
   platform?: string | null;
   depth: number;
-  out: Set<string>;
+  out: Map<string, AllowAlwaysPattern>;
 }) {
   if (params.depth >= 3) {
     return;
@@ -464,17 +489,17 @@ function collectAllowAlwaysPatterns(params: {
     return;
   }
   if (!isShellWrapperSegment(params.segment)) {
-    params.out.add(candidatePath);
+    addAllowAlwaysGrant(params.out, candidatePath, params.segment.argv.slice(1));
     return;
   }
   const inlineCommand = extractShellWrapperInlineCommand(params.segment.argv);
   if (!inlineCommand) {
-    const scriptPath = resolveShellWrapperScriptCandidatePath({
+    const scriptCandidate = resolveShellWrapperScriptCandidate({
       segment: params.segment,
       cwd: params.cwd,
     });
-    if (scriptPath) {
-      params.out.add(scriptPath);
+    if (scriptCandidate) {
+      addAllowAlwaysGrant(params.out, scriptCandidate.path, scriptCandidate.args);
     }
     return;
   }
@@ -509,8 +534,8 @@ export function resolveAllowAlwaysPatterns(params: {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   platform?: string | null;
-}): string[] {
-  const patterns = new Set<string>();
+}): AllowAlwaysPattern[] {
+  const patterns = new Map<string, AllowAlwaysPattern>();
   for (const segment of params.segments) {
     collectAllowAlwaysPatterns({
       segment,
@@ -521,7 +546,7 @@ export function resolveAllowAlwaysPatterns(params: {
       out: patterns,
     });
   }
-  return Array.from(patterns);
+  return Array.from(patterns.values());
 }
 
 /**

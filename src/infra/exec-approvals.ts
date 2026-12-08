@@ -104,6 +104,11 @@ export type ExecApprovalsDefaults = {
 export type ExecAllowlistEntry = {
   id?: string;
   pattern: string;
+  /**
+   * Exact arguments after the executable for a generated allow-always grant.
+   * Omitted on operator-authored path rules, which still match any arguments.
+   */
+  args?: string[];
   lastUsedAt?: number;
   lastUsedCommand?: string;
   lastResolvedPath?: string;
@@ -171,6 +176,27 @@ function normalizeAllowlistPattern(value: string | undefined): string | null {
   return trimmed ? trimmed.toLowerCase() : null;
 }
 
+function sameAllowlistArgs(left: string[] | undefined, right: string[] | undefined): boolean {
+  if (left === undefined || right === undefined) {
+    return left === right;
+  }
+  if (left.length !== right.length) {
+    return false;
+  }
+  return left.every((arg, index) => arg === right[index]);
+}
+
+function allowlistEntryKey(entry: ExecAllowlistEntry): string | null {
+  const pattern = normalizeAllowlistPattern(entry.pattern);
+  if (!pattern) {
+    return null;
+  }
+  if (entry.args === undefined) {
+    return pattern;
+  }
+  return `${pattern}\0${entry.args.join("\0")}`;
+}
+
 function mergeLegacyAgent(
   current: ExecApprovalsAgent,
   legacy: ExecApprovalsAgent,
@@ -178,7 +204,7 @@ function mergeLegacyAgent(
   const allowlist: ExecAllowlistEntry[] = [];
   const seen = new Set<string>();
   const pushEntry = (entry: ExecAllowlistEntry) => {
-    const key = normalizeAllowlistPattern(entry.pattern);
+    const key = allowlistEntryKey(entry);
     if (!key || seen.has(key)) {
       return;
     }
@@ -504,17 +530,21 @@ export function recordAllowlistUse(
   const agents = approvals.agents ?? {};
   const existing = agents[target] ?? {};
   const allowlist = Array.isArray(existing.allowlist) ? existing.allowlist : [];
-  const nextAllowlist = allowlist.map((item) =>
-    item.pattern === entry.pattern
-      ? {
-          ...item,
-          id: item.id ?? crypto.randomUUID(),
-          lastUsedAt: Date.now(),
-          lastUsedCommand: command,
-          lastResolvedPath: resolvedPath,
-        }
-      : item,
-  );
+  const nextAllowlist = allowlist.map((item) => {
+    const sameEntry =
+      item.pattern === entry.pattern &&
+      (entry.id && item.id ? item.id === entry.id : sameAllowlistArgs(item.args, entry.args));
+    if (!sameEntry) {
+      return item;
+    }
+    return {
+      ...item,
+      id: item.id ?? crypto.randomUUID(),
+      lastUsedAt: Date.now(),
+      lastUsedCommand: command,
+      lastResolvedPath: resolvedPath,
+    };
+  });
   agents[target] = { ...existing, allowlist: nextAllowlist };
   approvals.agents = agents;
   saveExecApprovals(approvals);
@@ -524,6 +554,7 @@ export function addAllowlistEntry(
   approvals: ExecApprovalsFile,
   agentId: string | undefined,
   pattern: string,
+  args?: readonly string[],
 ) {
   const target = agentId ?? DEFAULT_AGENT_ID;
   const agents = approvals.agents ?? {};
@@ -533,10 +564,24 @@ export function addAllowlistEntry(
   if (!trimmed) {
     return;
   }
-  if (allowlist.some((entry) => entry.pattern === trimmed)) {
+  // Empty arrays are exact zero-argument grants. Undefined stays path-only.
+  const normalizedArgs = args === undefined ? undefined : [...args];
+  if (
+    allowlist.some(
+      (entry) => entry.pattern === trimmed && sameAllowlistArgs(entry.args, normalizedArgs),
+    )
+  ) {
     return;
   }
-  allowlist.push({ id: crypto.randomUUID(), pattern: trimmed, lastUsedAt: Date.now() });
+  const next: ExecAllowlistEntry = {
+    id: crypto.randomUUID(),
+    pattern: trimmed,
+    lastUsedAt: Date.now(),
+  };
+  if (normalizedArgs !== undefined) {
+    next.args = normalizedArgs;
+  }
+  allowlist.push(next);
   agents[target] = { ...existing, allowlist };
   approvals.agents = agents;
   saveExecApprovals(approvals);
