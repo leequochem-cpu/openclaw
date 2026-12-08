@@ -452,8 +452,8 @@ async function executeSystemRunPhase(
         platform: process.platform,
       });
       for (const pattern of patterns) {
-        if (pattern) {
-          addAllowlistEntry(phase.approvals.file, phase.agentId, pattern);
+        if (pattern.pattern) {
+          addAllowlistEntry(phase.approvals.file, phase.agentId, pattern.pattern, pattern.args);
         }
       }
     }

@@ -140,9 +140,28 @@ export function resolveAllowlistCandidatePath(
   return path.resolve(base, expanded);
 }
 
+function allowlistArgsMatch(
+  expected: string[] | undefined,
+  argv: readonly string[] | undefined,
+): boolean {
+  // Operator-authored entries omit args and remain path-only.
+  if (expected === undefined) {
+    return true;
+  }
+  if (!Array.isArray(expected) || expected.some((arg) => typeof arg !== "string")) {
+    return false;
+  }
+  const actual = (argv ?? []).slice(1);
+  if (actual.length !== expected.length) {
+    return false;
+  }
+  return expected.every((arg, index) => arg === actual[index]);
+}
+
 export function matchAllowlist(
   entries: ExecAllowlistEntry[],
   resolution: CommandResolution | null,
+  argv?: readonly string[],
 ): ExecAllowlistEntry | null {
   if (!entries.length) {
     return null;
@@ -150,7 +169,7 @@ export function matchAllowlist(
   // A bare "*" wildcard allows any parsed executable command.
   // Check it before the resolvedPath guard so unresolved PATH lookups still
   // match (for example platform-specific executables without known extensions).
-  const bareWild = entries.find((e) => e.pattern?.trim() === "*");
+  const bareWild = entries.find((e) => e.pattern?.trim() === "*" && e.args === undefined);
   if (bareWild && resolution) {
     return bareWild;
   }
@@ -167,9 +186,13 @@ export function matchAllowlist(
     if (!hasPath) {
       continue;
     }
-    if (matchesExecAllowlistPattern(pattern, resolvedPath)) {
-      return entry;
+    if (!matchesExecAllowlistPattern(pattern, resolvedPath)) {
+      continue;
     }
+    if (!allowlistArgsMatch(entry.args, argv)) {
+      continue;
+    }
+    return entry;
   }
   return null;
 }

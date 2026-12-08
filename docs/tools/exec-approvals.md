@@ -185,7 +185,9 @@ For shell wrappers (`bash|sh|zsh ... -c/-lc`), request-scoped env overrides are 
 small explicit allowlist (`TERM`, `LANG`, `LC_*`, `COLORTERM`, `NO_COLOR`, `FORCE_COLOR`).
 For allow-always decisions in allowlist mode, known dispatch wrappers
 (`env`, `nice`, `nohup`, `stdbuf`, `timeout`) persist inner executable paths instead of wrapper
-paths. Shell multiplexers (`busybox`, `toybox`) are also unwrapped for shell applets (`sh`, `ash`,
+paths, together with the approved arguments. A later run of that executable with different
+arguments asks again. Operator-authored path-only allowlist rules still match any arguments.
+Shell multiplexers (`busybox`, `toybox`) are also unwrapped for shell applets (`sh`, `ash`,
 etc.) so inner executables are persisted instead of multiplexer binaries. If a wrapper or
 multiplexer cannot be safely unwrapped, no allowlist entry is persisted automatically.
 
@@ -198,13 +200,13 @@ rejected so file operands cannot be smuggled as ambiguous positionals.
 
 ### Safe bins versus allowlist
 
-| Topic            | `tools.exec.safeBins`                                  | Allowlist (`exec-approvals.json`)                            |
-| ---------------- | ------------------------------------------------------ | ------------------------------------------------------------ |
-| Goal             | Auto-allow narrow stdin filters                        | Explicitly trust specific executables                        |
-| Match type       | Executable name + safe-bin argv policy                 | Resolved executable path glob pattern                        |
-| Argument scope   | Restricted by safe-bin profile and literal-token rules | Path match only; arguments are otherwise your responsibility |
-| Typical examples | `jq`, `head`, `tail`, `wc`                             | `python3`, `node`, `ffmpeg`, custom CLIs                     |
-| Best use         | Low-risk text transforms in pipelines                  | Any tool with broader behavior or side effects               |
+| Topic            | `tools.exec.safeBins`                                  | Allowlist (`exec-approvals.json`)                                                                  |
+| ---------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Goal             | Auto-allow narrow stdin filters                        | Explicitly trust specific executables                                                              |
+| Match type       | Executable name + safe-bin argv policy                 | Resolved executable path glob pattern                                                              |
+| Argument scope   | Restricted by safe-bin profile and literal-token rules | Operator path rules match any arguments; generated Allow Always grants keep the approved arguments |
+| Typical examples | `jq`, `head`, `tail`, `wc`                             | `python3`, `node`, `ffmpeg`, custom CLIs                                                           |
+| Best use         | Low-risk text transforms in pipelines                  | Any tool with broader behavior or side effects                                                     |
 
 Configuration location:
 
