@@ -1,4 +1,9 @@
-import type { SsrFPolicy } from "../infra/net/ssrf.js";
+import {
+  isPrivateNetworkAllowedByPolicy,
+  resolvePinnedHostnameWithPolicy,
+  SsrFBlockedError,
+  type SsrFPolicy,
+} from "../infra/net/ssrf.js";
 import { appendCdpPath, fetchJson, isLoopbackHost, withCdpSocket } from "./cdp.helpers.js";
 import { assertBrowserNavigationAllowed, withBrowserNavigationPolicy } from "./navigation-guard.js";
 
@@ -28,6 +33,45 @@ export function normalizeCdpWsUrl(wsUrl: string, cdpUrl: string): string {
     }
   }
   return ws.toString();
+}
+
+function sameCdpEndpointHost(left: string, right: string): boolean {
+  const normalize = (host: string) => host.trim().toLowerCase().replace(/\.$/, "");
+  return normalize(left) === normalize(right);
+}
+
+/**
+ * Under an explicit strict SSRF policy, a CDP `/json/version` or `/json/list`
+ * response must not move the gateway onto a different blocked host.
+ * The configured CDP host, including loopback control sockets, stays allowed.
+ * Trusted-network mode (private access enabled, or no policy) is unchanged.
+ */
+export async function assertDiscoveredCdpWebSocketAllowed(params: {
+  wsUrl: string;
+  cdpUrl: string;
+  ssrfPolicy?: SsrFPolicy;
+}): Promise<void> {
+  if (!params.ssrfPolicy || isPrivateNetworkAllowedByPolicy(params.ssrfPolicy)) {
+    return;
+  }
+  let ws: URL;
+  let cdp: URL;
+  try {
+    ws = new URL(params.wsUrl);
+    cdp = new URL(params.cdpUrl);
+  } catch {
+    throw new SsrFBlockedError("Blocked CDP websocket URL");
+  }
+  if (ws.protocol !== "ws:" && ws.protocol !== "wss:") {
+    throw new SsrFBlockedError("Blocked CDP websocket URL");
+  }
+  if (
+    sameCdpEndpointHost(ws.hostname, cdp.hostname) ||
+    (isLoopbackHost(ws.hostname) && isLoopbackHost(cdp.hostname))
+  ) {
+    return;
+  }
+  await resolvePinnedHostnameWithPolicy(ws.hostname, { policy: params.ssrfPolicy });
 }
 
 export async function captureScreenshotPng(opts: {
@@ -103,6 +147,11 @@ export async function createTargetViaCdp(opts: {
   if (!wsUrl) {
     throw new Error("CDP /json/version missing webSocketDebuggerUrl");
   }
+  await assertDiscoveredCdpWebSocketAllowed({
+    wsUrl,
+    cdpUrl: opts.cdpUrl,
+    ssrfPolicy: opts.ssrfPolicy,
+  });
 
   return await withCdpSocket(wsUrl, async (send) => {
     const created = (await send("Target.createTarget", { url: opts.url })) as {

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { ensureMediaDir, saveMediaBuffer } from "../../media/store.js";
-import { captureScreenshot, snapshotAria } from "../cdp.js";
+import { assertDiscoveredCdpWebSocketAllowed, captureScreenshot, snapshotAria } from "../cdp.js";
 import {
   DEFAULT_AI_SNAPSHOT_EFFICIENT_DEPTH,
   DEFAULT_AI_SNAPSHOT_EFFICIENT_MAX_CHARS,
@@ -182,6 +182,11 @@ export function registerBrowserAgentSnapshotRoutes(
           });
           buffer = snap.buffer;
         } else {
+          await assertDiscoveredCdpWebSocketAllowed({
+            wsUrl: tab.wsUrl ?? "",
+            cdpUrl,
+            ssrfPolicy: ctx.state().resolved.ssrfPolicy,
+          });
           buffer = await captureScreenshot({
             wsUrl: tab.wsUrl ?? "",
             fullPage,
@@ -353,7 +358,11 @@ export function registerBrowserAgentSnapshotRoutes(
                 });
               });
             })()
-          : snapshotAria({ wsUrl: tab.wsUrl ?? "", limit });
+          : assertDiscoveredCdpWebSocketAllowed({
+              wsUrl: tab.wsUrl ?? "",
+              cdpUrl: profileCtx.profile.cdpUrl,
+              ssrfPolicy: ctx.state().resolved.ssrfPolicy,
+            }).then(() => snapshotAria({ wsUrl: tab.wsUrl ?? "", limit }));
 
       const resolved = await Promise.resolve(snap);
       if (!resolved) {
