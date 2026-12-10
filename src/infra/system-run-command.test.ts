@@ -60,6 +60,18 @@ describe("system run command helpers", () => {
     expect(extractShellCommandFromArgv(["powershell", "-enc", "ZQBjAGgAbwA="])).toBe(
       "ZQBjAGgAbwA=",
     );
+    expect(extractShellCommandFromArgv(["pwsh", "-ec", "ZQBjAGgAbwA="])).toBe("ZQBjAGgAbwA=");
+    expect(extractShellCommandFromArgv(["pwsh", "-en", "ZQBjAGgAbwA="])).toBe("ZQBjAGgAbwA=");
+    expect(extractShellCommandFromArgv(["powershell.exe", "/EC", "ZQBjAGgAbwA="])).toBe(
+      "ZQBjAGgAbwA=",
+    );
+    expect(extractShellCommandFromArgv(["pwsh", "--encodedcommand", "ZQBjAGgAbwA="])).toBe(
+      "ZQBjAGgAbwA=",
+    );
+    expect(extractShellCommandFromArgv(["pwsh", "-NoProfile", "-ec:ZQBjAGgAbwA="])).toBe(
+      "ZQBjAGgAbwA=",
+    );
+    expect(extractShellCommandFromArgv(["pwsh", "-Command:Get-Date"])).toBe("Get-Date");
   });
 
   test("extractShellCommandFromArgv unwraps busybox/toybox shell applets", () => {

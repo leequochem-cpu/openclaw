@@ -1,12 +1,40 @@
 export const POSIX_INLINE_COMMAND_FLAGS = new Set(["-lc", "-c", "--command"]);
+
+// PowerShell binds unique prefixes and the documented `ec` alias, and it accepts
+// `-`, `--`, and `/` switch spellings. Colon form (`-ec:payload`) is one argv token.
+function expandPowerShellSwitchForms(name: string, minimumLength: number): string[] {
+  const forms: string[] = [];
+  for (let length = minimumLength; length <= name.length; length += 1) {
+    const prefix = name.slice(0, length);
+    forms.push(`-${prefix}`, `--${prefix}`, `/${prefix}`);
+  }
+  return forms;
+}
+
 export const POWERSHELL_INLINE_COMMAND_FLAGS = new Set([
   "-c",
   "-command",
   "--command",
-  "-encodedcommand",
-  "-enc",
-  "-e",
+  ...expandPowerShellSwitchForms("encodedcommand", 1),
+  ...expandPowerShellSwitchForms("ec", 2),
 ]);
+
+function matchInlineCommandFlag(
+  token: string,
+  flags: ReadonlySet<string>,
+): { attachedValue: string | null } | null {
+  const lower = token.toLowerCase();
+  const colonIndex = token.indexOf(":");
+  const flag = colonIndex > 0 ? lower.slice(0, colonIndex) : lower;
+  if (!flags.has(flag)) {
+    return null;
+  }
+  if (colonIndex === -1) {
+    return { attachedValue: null };
+  }
+  const attachedValue = token.slice(colonIndex + 1).trim();
+  return { attachedValue: attachedValue.length > 0 ? attachedValue : null };
+}
 
 export function resolveInlineCommandMatch(
   argv: string[],
@@ -22,7 +50,19 @@ export function resolveInlineCommandMatch(
     if (lower === "--") {
       break;
     }
-    if (flags.has(lower)) {
+    // POSIX combined-option parsing stays on the historical path. Colon-attached
+    // values are a PowerShell parameter spelling (`-ec:payload`).
+    if (!options.allowCombinedC) {
+      const matchedFlag = matchInlineCommandFlag(token, flags);
+      if (matchedFlag) {
+        if (matchedFlag.attachedValue) {
+          return { command: matchedFlag.attachedValue, valueTokenIndex: i };
+        }
+        const valueTokenIndex = i + 1 < argv.length ? i + 1 : null;
+        const command = argv[i + 1]?.trim();
+        return { command: command ? command : null, valueTokenIndex };
+      }
+    } else if (flags.has(lower)) {
       const valueTokenIndex = i + 1 < argv.length ? i + 1 : null;
       const command = argv[i + 1]?.trim();
       return { command: command ? command : null, valueTokenIndex };
