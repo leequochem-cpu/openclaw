@@ -886,6 +886,59 @@ describe("handleSystemRunInvoke mac app exec host routing", () => {
     expectApprovalRequiredDenied({ sendNodeEvent, sendInvokeResult });
   });
 
+  it.runIf(process.platform !== "win32")(
+    "denies allowlisted pwsh encoded-command aliases without explicit approval",
+    async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-pwsh-ec-"));
+      const binDir = path.join(tmp, "bin");
+      fs.mkdirSync(binDir, { recursive: true });
+      const link = path.join(binDir, "pwsh");
+      fs.symlinkSync("/bin/echo", link);
+      const oldPath = process.env.PATH;
+      process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ""}`;
+      try {
+        const payload = "ZQBjAGgAbwAgAHAAdwBuAGUAZAA=";
+        for (const command of [
+          ["pwsh", "-ec", payload],
+          ["pwsh", "-en", payload],
+          ["pwsh", "-ec:" + payload],
+        ]) {
+          const { runCommand, sendInvokeResult, sendNodeEvent } = await withTempApprovalsHome({
+            approvals: {
+              version: 1,
+              defaults: {
+                security: "allowlist",
+                ask: "on-miss",
+                askFallback: "deny",
+              },
+              agents: {
+                main: {
+                  allowlist: [{ pattern: link }],
+                },
+              },
+            },
+            run: () =>
+              runSystemInvoke({
+                preferMacAppExecHost: false,
+                security: "allowlist",
+                ask: "on-miss",
+                command,
+              }),
+          });
+          expect(runCommand, command.join(" ")).not.toHaveBeenCalled();
+          expectApprovalRequiredDenied({ sendNodeEvent, sendInvokeResult });
+        }
+      } finally {
+        if (oldPath === undefined) {
+          delete process.env.PATH;
+        } else {
+          process.env.PATH = oldPath;
+        }
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
+
   async function expectNestedEnvShellDenied(params: {
     depth: number;
     markerName: string;
