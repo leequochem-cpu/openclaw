@@ -13,20 +13,12 @@ function normalizeMatrixUser(raw?: string | null): string {
   if (!value) {
     return "";
   }
-  if (!value.startsWith("@") || !value.includes(":")) {
-    return value.toLowerCase();
+  // Full Matrix user IDs are case-sensitive. Folding the localpart or the
+  // server name treats distinct accounts as one authorization identity.
+  if (value.startsWith("@") && value.includes(":")) {
+    return value;
   }
-  const withoutAt = value.slice(1);
-  const splitIndex = withoutAt.indexOf(":");
-  if (splitIndex === -1) {
-    return value.toLowerCase();
-  }
-  const localpart = withoutAt.slice(0, splitIndex).toLowerCase();
-  const server = withoutAt.slice(splitIndex + 1).toLowerCase();
-  if (!server) {
-    return value.toLowerCase();
-  }
-  return `@${localpart}:${server.toLowerCase()}`;
+  return value.toLowerCase();
 }
 
 export function normalizeMatrixUserId(raw?: string | null): string {
