@@ -213,6 +213,12 @@ struct ExecAllowlistRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            if let cwd = self.entry.cwd, !cwd.isEmpty {
+                Text("Directory: \(cwd)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .onAppear {
             self.draftPattern = self.entry.pattern

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_AGENT_ID } from "../routing/session-key.js";
+import { canonicalizeApprovalCwd } from "./exec-approval-cwd.js";
 import { expandHomePrefix } from "./home-dir.js";
 import { requestJsonlSocket } from "./jsonl-socket.js";
 export * from "./exec-approvals-analysis.js";
@@ -104,6 +105,11 @@ export type ExecApprovalsDefaults = {
 export type ExecAllowlistEntry = {
   id?: string;
   pattern: string;
+  /**
+   * Canonical working directory for a generated allow-always grant.
+   * Omitted on operator-authored path rules, which still match any directory.
+   */
+  cwd?: string;
   lastUsedAt?: number;
   lastUsedCommand?: string;
   lastResolvedPath?: string;
@@ -524,6 +530,7 @@ export function addAllowlistEntry(
   approvals: ExecApprovalsFile,
   agentId: string | undefined,
   pattern: string,
+  options?: { cwd?: string | null },
 ) {
   const target = agentId ?? DEFAULT_AGENT_ID;
   const agents = approvals.agents ?? {};
@@ -533,10 +540,32 @@ export function addAllowlistEntry(
   if (!trimmed) {
     return;
   }
-  if (allowlist.some((entry) => entry.pattern === trimmed)) {
+  // Allow-always passes options so the grant is directory-bound. A missing or
+  // non-canonical cwd must not fall back to a path-only grant.
+  let boundCwd: string | undefined;
+  if (options) {
+    const canonical = canonicalizeApprovalCwd(options.cwd);
+    if (!canonical) {
+      return;
+    }
+    boundCwd = canonical;
+  }
+  if (
+    allowlist.some(
+      (entry) => entry.pattern === trimmed && (entry.cwd?.trim() || undefined) === boundCwd,
+    )
+  ) {
     return;
   }
-  allowlist.push({ id: crypto.randomUUID(), pattern: trimmed, lastUsedAt: Date.now() });
+  const next: ExecAllowlistEntry = {
+    id: crypto.randomUUID(),
+    pattern: trimmed,
+    lastUsedAt: Date.now(),
+  };
+  if (boundCwd) {
+    next.cwd = boundCwd;
+  }
+  allowlist.push(next);
   agents[target] = { ...existing, allowlist };
   approvals.agents = agents;
   saveExecApprovals(approvals);

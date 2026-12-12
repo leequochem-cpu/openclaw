@@ -392,7 +392,7 @@ private enum ExecHostExecutor {
                 followupDecision = .deny
             case .allowAlways:
                 followupDecision = .allowAlways
-                self.persistAllowlistEntry(decision: decision, context: context)
+                self.persistAllowlistEntry(decision: decision, context: context, cwd: request.cwd)
             case .allowOnce:
                 followupDecision = .allowOnce
             }
@@ -458,7 +458,8 @@ private enum ExecHostExecutor {
 
     private static func persistAllowlistEntry(
         decision: ExecApprovalDecision?,
-        context: ExecApprovalContext)
+        context: ExecApprovalContext,
+        cwd: String?)
     {
         guard decision == .allowAlways, context.security == .allowlist else { return }
         var seenPatterns = Set<String>()
@@ -470,7 +471,10 @@ private enum ExecHostExecutor {
                 continue
             }
             if seenPatterns.insert(pattern).inserted {
-                ExecApprovalsStore.addAllowlistEntry(agentId: context.agentId, pattern: pattern)
+                ExecApprovalsStore.addAllowAlwaysEntry(
+                    agentId: context.agentId,
+                    pattern: pattern,
+                    cwd: cwd)
             }
         }
     }

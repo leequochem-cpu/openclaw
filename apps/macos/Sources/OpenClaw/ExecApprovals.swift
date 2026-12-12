@@ -118,6 +118,9 @@ struct ExecAllowlistRejectedEntry: Sendable, Equatable {
 struct ExecAllowlistEntry: Codable, Hashable, Identifiable {
     var id: UUID
     var pattern: String
+    /// Canonical working directory for a generated allow-always grant.
+    /// Nil on operator-authored path rules, which still match any directory.
+    var cwd: String?
     var lastUsedAt: Double?
     var lastUsedCommand: String?
     var lastResolvedPath: String?
@@ -127,10 +130,12 @@ struct ExecAllowlistEntry: Codable, Hashable, Identifiable {
         pattern: String,
         lastUsedAt: Double? = nil,
         lastUsedCommand: String? = nil,
-        lastResolvedPath: String? = nil)
+        lastResolvedPath: String? = nil,
+        cwd: String? = nil)
     {
         self.id = id
         self.pattern = pattern
+        self.cwd = cwd
         self.lastUsedAt = lastUsedAt
         self.lastUsedCommand = lastUsedCommand
         self.lastResolvedPath = lastResolvedPath
@@ -139,6 +144,7 @@ struct ExecAllowlistEntry: Codable, Hashable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id
         case pattern
+        case cwd
         case lastUsedAt
         case lastUsedCommand
         case lastResolvedPath
@@ -148,6 +154,7 @@ struct ExecAllowlistEntry: Codable, Hashable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         self.pattern = try container.decode(String.self, forKey: .pattern)
+        self.cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
         self.lastUsedAt = try container.decodeIfPresent(Double.self, forKey: .lastUsedAt)
         self.lastUsedCommand = try container.decodeIfPresent(String.self, forKey: .lastUsedCommand)
         self.lastResolvedPath = try container.decodeIfPresent(String.self, forKey: .lastResolvedPath)
@@ -157,6 +164,7 @@ struct ExecAllowlistEntry: Codable, Hashable, Identifiable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(self.id, forKey: .id)
         try container.encode(self.pattern, forKey: .pattern)
+        try container.encodeIfPresent(self.cwd, forKey: .cwd)
         try container.encodeIfPresent(self.lastUsedAt, forKey: .lastUsedAt)
         try container.encodeIfPresent(self.lastUsedCommand, forKey: .lastUsedCommand)
         try container.encodeIfPresent(self.lastResolvedPath, forKey: .lastResolvedPath)
@@ -464,6 +472,40 @@ enum ExecApprovalsStore {
         return nil
     }
 
+    /// Persists an allow-always grant bound to the reviewed directory.
+    /// A missing directory does not create a path-only grant.
+    static func addAllowAlwaysEntry(agentId: String?, pattern: String, cwd: String?) {
+        let trimmedCwd = cwd?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let canonical = ExecApprovalHelpers.canonicalApprovalCwd(
+            trimmedCwd.isEmpty ? FileManager.default.currentDirectoryPath : trimmedCwd)
+        guard let canonical else { return }
+
+        let normalizedPattern: String
+        switch ExecApprovalHelpers.validateAllowlistPattern(pattern) {
+        case let .valid(validPattern):
+            normalizedPattern = validPattern
+        case .invalid:
+            return
+        }
+
+        self.updateFile { file in
+            let key = self.agentKey(agentId)
+            var agents = file.agents ?? [:]
+            var entry = agents[key] ?? ExecApprovalsAgent()
+            var allowlist = entry.allowlist ?? []
+            if allowlist.contains(where: { $0.pattern == normalizedPattern && $0.cwd == canonical }) {
+                return
+            }
+            allowlist.append(ExecAllowlistEntry(
+                pattern: normalizedPattern,
+                lastUsedAt: Date().timeIntervalSince1970 * 1000,
+                cwd: canonical))
+            entry.allowlist = allowlist
+            agents[key] = entry
+            file.agents = agents
+        }
+    }
+
     static func recordAllowlistUse(
         agentId: String?,
         pattern: String,
@@ -481,7 +523,8 @@ enum ExecApprovalsStore {
                     pattern: item.pattern,
                     lastUsedAt: Date().timeIntervalSince1970 * 1000,
                     lastUsedCommand: command,
-                    lastResolvedPath: resolvedPath)
+                    lastResolvedPath: resolvedPath,
+                    cwd: item.cwd)
             }
             entry.allowlist = allowlist
             agents[key] = entry
@@ -612,7 +655,8 @@ enum ExecApprovalsStore {
                 pattern: pattern,
                 lastUsedAt: entry.lastUsedAt,
                 lastUsedCommand: entry.lastUsedCommand,
-                lastResolvedPath: normalizedResolved)
+                lastResolvedPath: normalizedResolved,
+                cwd: entry.cwd)
         case .invalid:
             switch ExecApprovalHelpers.validateAllowlistPattern(trimmedResolved) {
             case let .valid(migratedPattern):
@@ -621,14 +665,16 @@ enum ExecApprovalsStore {
                     pattern: migratedPattern,
                     lastUsedAt: entry.lastUsedAt,
                     lastUsedCommand: entry.lastUsedCommand,
-                    lastResolvedPath: normalizedResolved)
+                    lastResolvedPath: normalizedResolved,
+                    cwd: entry.cwd)
             case .invalid:
                 return ExecAllowlistEntry(
                     id: entry.id,
                     pattern: trimmedPattern,
                     lastUsedAt: entry.lastUsedAt,
                     lastUsedCommand: entry.lastUsedCommand,
-                    lastResolvedPath: normalizedResolved)
+                    lastResolvedPath: normalizedResolved,
+                    cwd: entry.cwd)
             }
         }
     }
@@ -655,7 +701,8 @@ enum ExecApprovalsStore {
                         pattern: pattern,
                         lastUsedAt: migrated.lastUsedAt,
                         lastUsedCommand: migrated.lastUsedCommand,
-                        lastResolvedPath: normalizedResolvedPath))
+                        lastResolvedPath: normalizedResolvedPath,
+                        cwd: migrated.cwd))
             case let .invalid(reason):
                 if dropInvalid {
                     rejected.append(
@@ -670,7 +717,8 @@ enum ExecApprovalsStore {
                             pattern: trimmedPattern,
                             lastUsedAt: migrated.lastUsedAt,
                             lastUsedCommand: migrated.lastUsedCommand,
-                            lastResolvedPath: normalizedResolvedPath))
+                            lastResolvedPath: normalizedResolvedPath,
+                            cwd: migrated.cwd))
                 }
             }
         }
@@ -710,6 +758,20 @@ enum ExecApprovalsStore {
 }
 
 enum ExecApprovalHelpers {
+    /// Real directory identity. Symlinks resolve to the target directory.
+    static func canonicalApprovalCwd(_ raw: String?) -> String? {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
+        var isDir: ObjCBool = false
+        let resolved = url.path
+        guard FileManager.default.fileExists(atPath: resolved, isDirectory: &isDir), isDir.boolValue else {
+            return nil
+        }
+        return resolved
+    }
+
     static func validateAllowlistPattern(_ pattern: String?) -> ExecAllowlistPatternValidation {
         let trimmed = pattern?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { return .invalid(.empty) }

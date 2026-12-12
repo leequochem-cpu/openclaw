@@ -574,6 +574,7 @@ function renderAllowlistEntry(
         <div class="list-title">${entry.pattern?.trim() ? entry.pattern : "New pattern"}</div>
         <div class="list-sub">Last used: ${lastUsed}</div>
         ${lastCommand ? html`<div class="list-sub mono">${lastCommand}</div>` : nothing}
+        ${entry.cwd ? html`<div class="list-sub mono">Directory: ${clampText(entry.cwd, 120)}</div>` : nothing}
         ${lastPath ? html`<div class="list-sub mono">${lastPath}</div>` : nothing}
       </div>
       <div class="list-meta">
