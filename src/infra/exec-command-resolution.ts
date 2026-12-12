@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { matchesExecAllowlistPattern } from "./exec-allowlist-pattern.js";
+import { canonicalizeApprovalCwd } from "./exec-approval-cwd.js";
 import type { ExecAllowlistEntry } from "./exec-approvals.js";
 import { resolveDispatchWrapperExecutionPlan } from "./exec-wrapper-resolution.js";
 import { resolveExecutablePath as resolveExecutableCandidatePath } from "./executable-path.js";
@@ -140,9 +141,26 @@ export function resolveAllowlistCandidatePath(
   return path.resolve(base, expanded);
 }
 
+function allowlistCwdMatches(entry: ExecAllowlistEntry, cwd: string | undefined): boolean {
+  if (entry.cwd == null) {
+    return true;
+  }
+  if (typeof entry.cwd !== "string") {
+    return false;
+  }
+  const bound = entry.cwd.trim();
+  if (!bound) {
+    return true;
+  }
+  const expected = canonicalizeApprovalCwd(bound);
+  const actual = canonicalizeApprovalCwd(cwd);
+  return Boolean(expected && actual && expected === actual);
+}
+
 export function matchAllowlist(
   entries: ExecAllowlistEntry[],
   resolution: CommandResolution | null,
+  cwd?: string,
 ): ExecAllowlistEntry | null {
   if (!entries.length) {
     return null;
@@ -150,7 +168,8 @@ export function matchAllowlist(
   // A bare "*" wildcard allows any parsed executable command.
   // Check it before the resolvedPath guard so unresolved PATH lookups still
   // match (for example platform-specific executables without known extensions).
-  const bareWild = entries.find((e) => e.pattern?.trim() === "*");
+  // A wildcard that records a directory only matches inside that directory.
+  const bareWild = entries.find((e) => e.pattern?.trim() === "*" && allowlistCwdMatches(e, cwd));
   if (bareWild && resolution) {
     return bareWild;
   }
@@ -167,9 +186,13 @@ export function matchAllowlist(
     if (!hasPath) {
       continue;
     }
-    if (matchesExecAllowlistPattern(pattern, resolvedPath)) {
-      return entry;
+    if (!matchesExecAllowlistPattern(pattern, resolvedPath)) {
+      continue;
     }
+    if (!allowlistCwdMatches(entry, cwd)) {
+      continue;
+    }
+    return entry;
   }
   return null;
 }

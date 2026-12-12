@@ -488,7 +488,8 @@ actor MacNodeRuntime {
             security: evaluation.security,
             agentId: evaluation.agentId,
             command: command,
-            allowlistResolutions: evaluation.allowlistResolutions)
+            allowlistResolutions: evaluation.allowlistResolutions,
+            cwd: params.cwd)
 
         if evaluation.security == .allowlist, !evaluation.allowlistSatisfied, !evaluation.skillAllow, !approvedByAsk {
             await self.emitExecEvent(
@@ -776,7 +777,8 @@ extension MacNodeRuntime {
         security: ExecSecurity,
         agentId: String?,
         command: [String],
-        allowlistResolutions: [ExecCommandResolution])
+        allowlistResolutions: [ExecCommandResolution],
+        cwd: String?)
     {
         guard persistAllowlist, security == .allowlist else { return }
         var seenPatterns = Set<String>()
@@ -785,7 +787,7 @@ extension MacNodeRuntime {
                 continue
             }
             if seenPatterns.insert(pattern).inserted {
-                ExecApprovalsStore.addAllowlistEntry(agentId: agentId, pattern: pattern)
+                ExecApprovalsStore.addAllowAlwaysEntry(agentId: agentId, pattern: pattern, cwd: cwd)
             }
         }
     }

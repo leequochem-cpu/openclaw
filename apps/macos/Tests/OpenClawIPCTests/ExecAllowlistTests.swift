@@ -243,4 +243,25 @@ struct ExecAllowlistTests {
             resolutions: resolutions)
         #expect(full.count == 2)
     }
+
+    @Test func matchKeepsCwdBoundGrantInsideReviewedDirectory() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openclaw-approval-cwd-\(UUID().uuidString)", isDirectory: true)
+        let reviewed = root.appendingPathComponent("reviewed", isDirectory: true)
+        let other = root.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: reviewed, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let entry = ExecAllowlistEntry(pattern: "/opt/homebrew/bin/rg", cwd: reviewed.path)
+        let resolution = Self.homebrewRGResolution()
+        let same = ExecAllowlistMatcher.match(entries: [entry], resolution: resolution, cwd: reviewed.path)
+        #expect(same?.pattern == entry.pattern)
+        let different = ExecAllowlistMatcher.match(entries: [entry], resolution: resolution, cwd: other.path)
+        #expect(different == nil)
+
+        let manual = ExecAllowlistEntry(pattern: "/opt/homebrew/bin/rg")
+        let manualMatch = ExecAllowlistMatcher.match(entries: [manual], resolution: resolution, cwd: other.path)
+        #expect(manualMatch?.pattern == manual.pattern)
+    }
 }

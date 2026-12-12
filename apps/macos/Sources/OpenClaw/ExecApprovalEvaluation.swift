@@ -36,8 +36,13 @@ enum ExecApprovalEvaluator {
             rawCommand: rawCommand,
             cwd: cwd,
             env: env)
+        let trimmedCwd = cwd?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let effectiveCwd = trimmedCwd.isEmpty ? FileManager.default.currentDirectoryPath : trimmedCwd
         let allowlistMatches = security == .allowlist
-            ? ExecAllowlistMatcher.matchAll(entries: approvals.allowlist, resolutions: allowlistResolutions)
+            ? ExecAllowlistMatcher.matchAll(
+                entries: approvals.allowlist,
+                resolutions: allowlistResolutions,
+                cwd: effectiveCwd)
             : []
         let allowlistSatisfied = security == .allowlist &&
             !allowlistResolutions.isEmpty &&

@@ -3,10 +3,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { makePathEnv, makeTempDir } from "./exec-approvals-test-helpers.js";
 import {
+  addAllowlistEntry,
   evaluateShellAllowlist,
   requiresExecApproval,
   resolveAllowAlwaysPatterns,
   resolveSafeBins,
+  type ExecApprovalsFile,
 } from "./exec-approvals.js";
 
 describe("resolveAllowAlwaysPatterns", () => {
@@ -446,5 +448,112 @@ describe("resolveAllowAlwaysPatterns", () => {
       env,
       persistedPattern: benign,
     });
+  });
+});
+
+describe("allow-always working directory binding", () => {
+  function makeExecutable(dir: string, name: string): string {
+    const fileName = process.platform === "win32" ? `${name}.exe` : name;
+    const exe = path.join(dir, fileName);
+    fs.writeFileSync(exe, "");
+    fs.chmodSync(exe, 0o755);
+    return exe;
+  }
+
+  function evaluate(command: string, cwd: string, pattern: string, grantCwd?: string) {
+    return evaluateShellAllowlist({
+      command,
+      allowlist: [{ pattern, cwd: grantCwd }],
+      safeBins: resolveSafeBins(undefined),
+      cwd,
+      platform: process.platform,
+    });
+  }
+
+  it("does not reuse an allow-always grant in a different directory", () => {
+    const root = makeTempDir();
+    const reviewed = path.join(root, "reviewed");
+    const other = path.join(root, "other");
+    fs.mkdirSync(reviewed);
+    fs.mkdirSync(other);
+    const exe = makeExecutable(root, "tool");
+    const command = `${exe} status`;
+    const grantCwd = fs.realpathSync(reviewed);
+
+    const reviewedEval = evaluate(command, reviewed, exe, grantCwd);
+    expect(reviewedEval.analysisOk).toBe(true);
+    expect(reviewedEval.allowlistSatisfied).toBe(true);
+
+    const otherEval = evaluate(command, other, exe, grantCwd);
+    expect(otherEval.analysisOk).toBe(true);
+    expect(otherEval.allowlistSatisfied).toBe(false);
+    expect(
+      requiresExecApproval({
+        ask: "on-miss",
+        security: "allowlist",
+        analysisOk: otherEval.analysisOk,
+        allowlistSatisfied: otherEval.allowlistSatisfied,
+      }),
+    ).toBe(true);
+
+    const manual = evaluate(command, other, exe);
+    expect(manual.allowlistSatisfied).toBe(true);
+  });
+
+  it("follows a symlink only when it still points at the reviewed directory", () => {
+    if (process.platform === "win32") {
+      return;
+    }
+    const root = makeTempDir();
+    const reviewed = path.join(root, "reviewed");
+    const other = path.join(root, "other");
+    const alias = path.join(root, "alias");
+    const pivoted = path.join(root, "pivoted");
+    fs.mkdirSync(reviewed);
+    fs.mkdirSync(other);
+    fs.symlinkSync(reviewed, alias);
+    fs.symlinkSync(other, pivoted);
+    const exe = makeExecutable(root, "tool");
+    const command = `${exe} status`;
+    const grantCwd = fs.realpathSync(reviewed);
+
+    expect(evaluate(command, alias, exe, grantCwd).allowlistSatisfied).toBe(true);
+    expect(evaluate(command, pivoted, exe, grantCwd).allowlistSatisfied).toBe(false);
+  });
+
+  it("persists allow-always grants per directory and skips a missing directory", () => {
+    const root = makeTempDir();
+    const reviewed = path.join(root, "reviewed");
+    const other = path.join(root, "other");
+    fs.mkdirSync(reviewed);
+    fs.mkdirSync(other);
+    const home = path.join(root, "home");
+    fs.mkdirSync(home);
+    const previousHome = process.env.OPENCLAW_HOME;
+    process.env.OPENCLAW_HOME = home;
+    try {
+      const approvals: ExecApprovalsFile = { version: 1, agents: {} };
+      addAllowlistEntry(approvals, "main", "/usr/bin/tool", { cwd: reviewed });
+      addAllowlistEntry(approvals, "main", "/usr/bin/tool", { cwd: other });
+      addAllowlistEntry(approvals, "main", "/usr/bin/tool", { cwd: path.join(root, "missing") });
+      addAllowlistEntry(approvals, "main", "/usr/bin/manual");
+      const entries = approvals.agents?.main?.allowlist ?? [];
+      expect(entries.map((entry) => entry.cwd)).toEqual([
+        fs.realpathSync(reviewed),
+        fs.realpathSync(other),
+        undefined,
+      ]);
+      expect(entries.map((entry) => entry.pattern)).toEqual([
+        "/usr/bin/tool",
+        "/usr/bin/tool",
+        "/usr/bin/manual",
+      ]);
+    } finally {
+      if (previousHome === undefined) {
+        delete process.env.OPENCLAW_HOME;
+      } else {
+        process.env.OPENCLAW_HOME = previousHome;
+      }
+    }
   });
 });

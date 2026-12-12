@@ -188,6 +188,10 @@ For allow-always decisions in allowlist mode, known dispatch wrappers
 paths. Shell multiplexers (`busybox`, `toybox`) are also unwrapped for shell applets (`sh`, `ash`,
 etc.) so inner executables are persisted instead of multiplexer binaries. If a wrapper or
 multiplexer cannot be safely unwrapped, no allowlist entry is persisted automatically.
+Allow-always grants record the canonical working directory reviewed with the approval.
+The same executable in another directory still needs approval. Operator-authored
+allowlist patterns omit that directory and continue to match in any working directory.
+Existing path-only entries are left unchanged.
 
 Default safe bins: `jq`, `cut`, `uniq`, `head`, `tail`, `tr`, `wc`.
 
