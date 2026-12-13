@@ -1,4 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:dns/promises", async () => {
+  const actual = await vi.importActual<typeof import("node:dns/promises")>("node:dns/promises");
+  return {
+    ...actual,
+    lookup: vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
+  };
+});
+
 import { probeMattermost } from "./probe.js";
 
 const mockFetch = vi.fn<typeof fetch>();

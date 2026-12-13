@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("node:dns/promises", async () => {
+  const actual = await vi.importActual<typeof import("node:dns/promises")>("node:dns/promises");
+  return {
+    ...actual,
+    lookup: vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
+  };
+});
+
 const hoisted = vi.hoisted(() => ({
   loadConfig: vi.fn(),
   resolveMarkdownTableMode: vi.fn(() => "preserve"),
@@ -100,5 +108,25 @@ describe("nextcloud-talk send cfg threading", () => {
       cfg: runtimeCfg,
       accountId: "default",
     });
+  });
+
+  it("does not follow a public base URL redirect onto a private host", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://169.254.169.254/latest/meta-data/" },
+      }),
+    );
+
+    await expect(
+      sendMessageNextcloudTalk("room:abc123", "hello", {
+        cfg: { source: "provided" } as const,
+        accountId: "work",
+      }),
+    ).rejects.toThrow(/private|internal|blocked/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0]);
+    expect(calledUrl).toContain("nextcloud.example.com");
+    expect(calledUrl).not.toContain("169.254.169.254");
   });
 });

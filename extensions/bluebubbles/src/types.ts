@@ -1,4 +1,8 @@
-import type { DmPolicy, GroupPolicy } from "openclaw/plugin-sdk/bluebubbles";
+import {
+  fetchGuardedOperatorEndpoint,
+  type DmPolicy,
+  type GroupPolicy,
+} from "openclaw/plugin-sdk/bluebubbles";
 
 export type { DmPolicy, GroupPolicy } from "openclaw/plugin-sdk/bluebubbles";
 
@@ -126,12 +130,13 @@ export async function blueBubblesFetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
-) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+): Promise<Response> {
+  // Password is in the query string. A raw fetch would follow a redirect or
+  // DNS rebind onto a private host and send that credential with it.
+  return await fetchGuardedOperatorEndpoint({
+    url,
+    init,
+    timeoutMs,
+    auditContext: "bluebubbles-api",
+  });
 }

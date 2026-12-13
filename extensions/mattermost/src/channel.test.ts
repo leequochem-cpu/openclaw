@@ -1,6 +1,15 @@
 import type { OpenClawConfig } from "openclaw/plugin-sdk/mattermost";
 import { createReplyPrefixOptions } from "openclaw/plugin-sdk/mattermost";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:dns/promises", async () => {
+  const actual = await vi.importActual<typeof import("node:dns/promises")>("node:dns/promises");
+  return {
+    ...actual,
+    lookup: vi.fn(async () => [{ address: "93.184.216.34", family: 4 }]),
+  };
+});
+
 const { sendMessageMattermostMock } = vi.hoisted(() => ({
   sendMessageMattermostMock: vi.fn(),
 }));

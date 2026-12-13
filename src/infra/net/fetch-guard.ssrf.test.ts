@@ -1,6 +1,10 @@
 import { EnvHttpProxyAgent } from "undici";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchWithSsrFGuard, GUARDED_FETCH_MODE } from "./fetch-guard.js";
+import {
+  fetchGuardedOperatorEndpoint,
+  fetchWithSsrFGuard,
+  GUARDED_FETCH_MODE,
+} from "./fetch-guard.js";
 
 function redirectResponse(location: string): Response {
   return new Response(null, {
@@ -223,5 +227,56 @@ describe("fetchWithSsrFGuard hardening", () => {
       mode: GUARDED_FETCH_MODE.TRUSTED_ENV_PROXY,
       expectEnvProxy: true,
     });
+  });
+});
+
+describe("fetchGuardedOperatorEndpoint", () => {
+  type LookupFn = NonNullable<Parameters<typeof fetchWithSsrFGuard>[0]["lookupFn"]>;
+
+  const lookupFor = (address: string): LookupFn =>
+    vi.fn(async () => [{ address, family: 4 }]) as unknown as LookupFn;
+
+  it("keeps an explicit private server URL reachable", async () => {
+    const fetchImpl = vi.fn(async () => new Response('{"ok":true}', { status: 200 }));
+    const response = await fetchGuardedOperatorEndpoint({
+      url: "http://192.168.1.5:1234/api/v1/ping?password=secret",
+      fetchImpl,
+      lookupFn: lookupFor("192.168.1.5"),
+      auditContext: "test",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a public hostname that resolves to a link-local address", async () => {
+    const fetchImpl = vi.fn();
+    await expect(
+      fetchGuardedOperatorEndpoint({
+        url: "https://bb.example.com/api/v1/message/react?password=secret",
+        fetchImpl,
+        lookupFn: lookupFor("169.254.169.254"),
+        auditContext: "test",
+      }),
+    ).rejects.toThrow(/private|internal|blocked/i);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("blocks a redirect from a public base URL onto a private host", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(redirectResponse("http://169.254.169.254/latest/meta-data/"));
+    await expect(
+      fetchGuardedOperatorEndpoint({
+        url: "https://bb.example.com/api/v1/message/react?password=secret",
+        fetchImpl,
+        lookupFn: lookupFor("93.184.216.34"),
+        auditContext: "test",
+      }),
+    ).rejects.toThrow(/private|internal|blocked/i);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [calledUrl] = fetchImpl.mock.calls[0] as [string];
+    expect(calledUrl).toContain("bb.example.com");
+    expect(calledUrl).not.toContain("169.254.169.254");
   });
 });
