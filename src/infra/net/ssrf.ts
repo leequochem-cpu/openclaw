@@ -171,6 +171,25 @@ export function isBlockedHostnameOrIp(hostname: string, policy?: SsrFPolicy): bo
   return isBlockedHostnameNormalized(normalized) || isPrivateIpAddress(normalized, policy);
 }
 
+/**
+ * Policy for an operator-configured channel base URL.
+ * Explicit loopback, private, and local-only hosts stay reachable.
+ * Public hostnames stay on the strict policy so DNS rebinding and
+ * redirects cannot pivot onto private or link-local addresses.
+ */
+export function ssrfPolicyForOperatorEndpoint(url: string): SsrFPolicy | undefined {
+  let hostname = "";
+  try {
+    hostname = new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+  if (!hostname || !isBlockedHostnameOrIp(hostname)) {
+    return undefined;
+  }
+  return { allowedHostnames: [hostname] };
+}
+
 const BLOCKED_HOST_OR_IP_MESSAGE = "Blocked hostname or private/internal/special-use IP address";
 const BLOCKED_RESOLVED_IP_MESSAGE = "Blocked: resolves to private/internal/special-use IP address";
 

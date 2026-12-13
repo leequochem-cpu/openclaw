@@ -1,3 +1,5 @@
+import { fetchGuardedOperatorEndpoint } from "openclaw/plugin-sdk/mattermost";
+
 export type MattermostClient = {
   baseUrl: string;
   apiBaseUrl: string;
@@ -90,7 +92,12 @@ export function createMattermostClient(params: {
     if (typeof init?.body === "string" && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const res = await fetchImpl(url, { ...init, headers });
+    const res = await fetchGuardedOperatorEndpoint({
+      url,
+      fetchImpl,
+      init: { ...init, headers },
+      auditContext: "mattermost-api",
+    });
     if (!res.ok) {
       const detail = await readMattermostError(res);
       throw new Error(
@@ -256,12 +263,16 @@ export async function uploadMattermostFile(
   form.append("files", blob, fileName);
   form.append("channel_id", params.channelId);
 
-  const res = await fetch(`${client.apiBaseUrl}/files`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${client.token}`,
+  const res = await fetchGuardedOperatorEndpoint({
+    url: `${client.apiBaseUrl}/files`,
+    init: {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.token}`,
+      },
+      body: form,
     },
-    body: form,
+    auditContext: "mattermost-upload",
   });
 
   if (!res.ok) {

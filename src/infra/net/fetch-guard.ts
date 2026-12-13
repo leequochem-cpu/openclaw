@@ -7,6 +7,7 @@ import {
   createPinnedDispatcher,
   resolvePinnedHostnameWithPolicy,
   type LookupFn,
+  ssrfPolicyForOperatorEndpoint,
   SsrFBlockedError,
   type SsrFPolicy,
 } from "./ssrf.js";
@@ -250,5 +251,55 @@ export async function fetchWithSsrFGuard(params: GuardedFetchOptions): Promise<G
       await release(dispatcher);
       throw err;
     }
+  }
+}
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function guardedResponseStatus(response: Response): number {
+  if (typeof response.status === "number" && response.status >= 100 && response.status <= 599) {
+    return response.status;
+  }
+  return !response.ok ? 500 : 200;
+}
+
+async function readGuardedBody(response: Response): Promise<BodyInit | null> {
+  if (NULL_BODY_STATUSES.has(response.status)) {
+    return null;
+  }
+  if (typeof response.arrayBuffer === "function") {
+    return await response.arrayBuffer();
+  }
+  if (typeof response.text === "function") {
+    return await response.text();
+  }
+  const readJson = (response as { json?: () => Promise<unknown> }).json;
+  if (typeof readJson === "function") {
+    return JSON.stringify(await readJson.call(response));
+  }
+  return null;
+}
+
+/**
+ * Fetch an operator-configured endpoint and release the pinned dispatcher
+ * before the caller reads the body. Explicit private or local targets stay
+ * allowed; public hosts cannot redirect or resolve onto private networks.
+ */
+export async function fetchGuardedOperatorEndpoint(params: GuardedFetchOptions): Promise<Response> {
+  const guarded = await fetchWithSsrFGuard({
+    ...params,
+    policy: params.policy ?? ssrfPolicyForOperatorEndpoint(params.url),
+  });
+  try {
+    const body = await readGuardedBody(guarded.response);
+    const headers =
+      guarded.response.headers === undefined ? undefined : new Headers(guarded.response.headers);
+    return new Response(body, {
+      status: guardedResponseStatus(guarded.response),
+      statusText: guarded.response.statusText ?? "",
+      headers,
+    });
+  } finally {
+    await guarded.release();
   }
 }

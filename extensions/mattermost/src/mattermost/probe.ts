@@ -1,4 +1,4 @@
-import type { BaseProbeResult } from "openclaw/plugin-sdk/mattermost";
+import { fetchGuardedOperatorEndpoint, type BaseProbeResult } from "openclaw/plugin-sdk/mattermost";
 import { normalizeMattermostBaseUrl, readMattermostError, type MattermostUser } from "./client.js";
 
 export type MattermostProbe = BaseProbeResult & {
@@ -24,9 +24,14 @@ export async function probeMattermost(
     timer = setTimeout(() => controller.abort(), timeoutMs);
   }
   try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${botToken}` },
-      signal: controller?.signal,
+    const res = await fetchGuardedOperatorEndpoint({
+      url,
+      init: {
+        headers: { Authorization: `Bearer ${botToken}` },
+        signal: controller?.signal,
+      },
+      timeoutMs: timeoutMs > 0 ? timeoutMs : undefined,
+      auditContext: "mattermost-probe",
     });
     const elapsedMs = Date.now() - start;
     if (!res.ok) {
