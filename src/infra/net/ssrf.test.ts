@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { blockedIpv6MulticastLiterals } from "../../shared/net/ip-test-fixtures.js";
 import { normalizeFingerprint } from "../tls/fingerprint.js";
-import { isBlockedHostnameOrIp, isPrivateIpAddress } from "./ssrf.js";
+import {
+  isBlockedHostnameOrIp,
+  isPrivateIpAddress,
+  ssrfPolicyForOperatorEndpoint,
+} from "./ssrf.js";
 
 const privateIpCases = [
   "198.18.0.1",
@@ -139,5 +143,24 @@ describe("isBlockedHostnameOrIp", () => {
     expect(isBlockedHostnameOrIp("8.8.2056")).toBe(true);
     expect(isBlockedHostnameOrIp("127.1")).toBe(true);
     expect(isBlockedHostnameOrIp("2130706433")).toBe(true);
+  });
+});
+
+describe("ssrfPolicyForOperatorEndpoint", () => {
+  it("keeps public hostnames on the strict policy", () => {
+    expect(ssrfPolicyForOperatorEndpoint("https://matrix.example.org/_matrix")).toBeUndefined();
+    expect(ssrfPolicyForOperatorEndpoint("not a url")).toBeUndefined();
+  });
+
+  it("allowlists explicit private, loopback, and local homeservers", () => {
+    expect(ssrfPolicyForOperatorEndpoint("http://192.168.1.20:8008")).toEqual({
+      allowedHostnames: ["192.168.1.20"],
+    });
+    expect(ssrfPolicyForOperatorEndpoint("http://127.0.0.1:8008")).toEqual({
+      allowedHostnames: ["127.0.0.1"],
+    });
+    expect(ssrfPolicyForOperatorEndpoint("https://matrix.local")).toEqual({
+      allowedHostnames: ["matrix.local"],
+    });
   });
 });

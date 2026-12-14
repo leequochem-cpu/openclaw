@@ -1,4 +1,8 @@
-import type { ChannelDirectoryEntry } from "openclaw/plugin-sdk/matrix";
+import {
+  fetchWithSsrFGuard,
+  ssrfPolicyForOperatorEndpoint,
+  type ChannelDirectoryEntry,
+} from "openclaw/plugin-sdk/matrix";
 import { resolveMatrixAuth } from "./matrix/client.js";
 
 type MatrixUserResult = {
@@ -38,19 +42,34 @@ async function fetchMatrixJson<T>(params: {
   method?: "GET" | "POST";
   body?: unknown;
 }): Promise<T> {
-  const res = await fetch(`${params.homeserver}${params.path}`, {
-    method: params.method ?? "GET",
-    headers: {
-      Authorization: `Bearer ${params.accessToken}`,
-      "Content-Type": "application/json",
+  const url = `${params.homeserver}${params.path}`;
+  // Homeserver is operator-configured. Pin DNS and reject private redirects
+  // so a public base URL cannot carry the access token onto a link-local host.
+  // Explicit private, loopback, and .local homeservers stay allowlisted.
+  const { response: res, release } = await fetchWithSsrFGuard({
+    url,
+    init: {
+      method: params.method ?? "GET",
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: params.body ? JSON.stringify(params.body) : undefined,
     },
-    body: params.body ? JSON.stringify(params.body) : undefined,
+    policy: ssrfPolicyForOperatorEndpoint(url),
+    auditContext: "matrix.directory",
   });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Matrix API ${params.path} failed (${res.status}): ${text || "unknown error"}`);
+  try {
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `Matrix API ${params.path} failed (${res.status}): ${text || "unknown error"}`,
+      );
+    }
+    return (await res.json()) as T;
+  } finally {
+    await release();
   }
-  return (await res.json()) as T;
 }
 
 function normalizeQuery(value?: string | null): string {
