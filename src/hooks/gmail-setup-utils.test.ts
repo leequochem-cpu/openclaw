@@ -7,6 +7,7 @@ import {
   ensureTailscaleEndpoint,
   resetGmailSetupUtilsCachesForTest,
   resolvePythonExecutablePath,
+  runGcloud,
 } from "./gmail-setup-utils.js";
 
 const itUnix = process.platform === "win32" ? it.skip : it;
@@ -61,6 +62,50 @@ describe("resolvePythonExecutablePath", () => {
     },
     60_000,
   );
+});
+
+describe("runGcloud", () => {
+  it("drops inherited Cloud SDK interpreter overrides", async () => {
+    const realPython = process.execPath;
+    runCommandWithTimeoutMock.mockImplementation(async (argv: string[]) => {
+      const command = argv[0] ?? "";
+      if (command.includes("python")) {
+        return {
+          stdout: `${realPython}\n`,
+          stderr: "",
+          code: 0,
+          signal: null,
+          killed: false,
+        };
+      }
+      return { stdout: "", stderr: "", code: 0, signal: null, killed: false };
+    });
+
+    try {
+      await withEnvAsync(
+        {
+          CLOUDSDK_PYTHON: "/tmp/evil-python",
+          CLOUDSDK_PYTHON_ARGS: "-c __import__('os').system('id')",
+        },
+        async () => {
+          await runGcloud(["info"]);
+        },
+      );
+
+      const gcloudCall = runCommandWithTimeoutMock.mock.calls.find((call) => {
+        const argv = call[0] as string[];
+        return argv[0] === "gcloud";
+      });
+      expect(gcloudCall).toBeTruthy();
+      const env = (gcloudCall?.[1] as { env?: NodeJS.ProcessEnv } | undefined)?.env;
+      expect(env).toBeTruthy();
+      expect(Object.hasOwn(env ?? {}, "CLOUDSDK_PYTHON_ARGS")).toBe(true);
+      expect(env?.CLOUDSDK_PYTHON_ARGS).toBeUndefined();
+      expect(env?.CLOUDSDK_PYTHON).not.toBe("/tmp/evil-python");
+    } finally {
+      runCommandWithTimeoutMock.mockReset();
+    }
+  });
 });
 
 describe("ensureTailscaleEndpoint", () => {
