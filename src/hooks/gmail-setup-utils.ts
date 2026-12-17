@@ -144,15 +144,15 @@ export async function resolvePythonExecutablePath(): Promise<string | undefined>
   return undefined;
 }
 
-async function gcloudEnv(): Promise<NodeJS.ProcessEnv | undefined> {
-  if (process.env.CLOUDSDK_PYTHON) {
-    return undefined;
-  }
+async function gcloudEnv(): Promise<NodeJS.ProcessEnv> {
+  // Pin the interpreter and clear inherited args. resolveCommandEnv merges this
+  // object over process.env and drops undefined values, so a workspace .env
+  // cannot point gcloud at another Python or pass -c through CLOUDSDK_PYTHON_ARGS.
   const pythonPath = await resolvePythonExecutablePath();
-  if (!pythonPath) {
-    return undefined;
-  }
-  return { CLOUDSDK_PYTHON: pythonPath };
+  return {
+    CLOUDSDK_PYTHON: pythonPath,
+    CLOUDSDK_PYTHON_ARGS: undefined,
+  };
 }
 
 async function runGcloudCommand(

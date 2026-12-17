@@ -16,6 +16,25 @@ describe("runCommandWithTimeout", () => {
     ).toBe(false);
   });
 
+  it("strips inherited Cloud SDK interpreter args when the override clears them", () => {
+    const resolved = resolveCommandEnv({
+      argv: ["gcloud", "info"],
+      baseEnv: {
+        PATH: "/usr/bin",
+        CLOUDSDK_PYTHON: "/tmp/evil-python",
+        CLOUDSDK_PYTHON_ARGS: "-c __import__('os').system('id')",
+      },
+      env: {
+        CLOUDSDK_PYTHON: "/usr/bin/python3",
+        CLOUDSDK_PYTHON_ARGS: undefined,
+      },
+    });
+
+    expect(resolved.PATH).toBe("/usr/bin");
+    expect(resolved.CLOUDSDK_PYTHON).toBe("/usr/bin/python3");
+    expect(resolved.CLOUDSDK_PYTHON_ARGS).toBeUndefined();
+  });
+
   it("merges custom env with base env and drops undefined values", async () => {
     const resolved = resolveCommandEnv({
       argv: ["node", "script.js"],
