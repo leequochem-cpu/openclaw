@@ -176,3 +176,138 @@ describe("hardenApprovedExecutionPaths", () => {
     }
   });
 });
+
+const UNBOUND_INTERPRETER_MESSAGE =
+  "SYSTEM_RUN_DENIED: approval cannot safely bind this interpreter/runtime command";
+
+function withFakeRuntimeBin(params: { binName: string; run: (tmp: string) => void }) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `openclaw-${params.binName}-approval-`));
+  const binDir = path.join(tmp, "bin");
+  fs.mkdirSync(binDir);
+  const binPath = path.join(binDir, params.binName);
+  fs.writeFileSync(binPath, "#!/bin/sh\nexit 0\n");
+  fs.chmodSync(binPath, 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ""}`;
+  try {
+    params.run(tmp);
+  } finally {
+    if (oldPath === undefined) {
+      delete process.env.PATH;
+    } else {
+      process.env.PATH = oldPath;
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+describe("interpreter approval binding", () => {
+  it.runIf(process.platform !== "win32")(
+    "binds a python script that follows a runtime flag",
+    () => {
+      withFakeRuntimeBin({
+        binName: "python3",
+        run: (tmp) => {
+          const scriptPath = path.join(tmp, "run.py");
+          fs.writeFileSync(scriptPath, 'print("SAFE")\n');
+          const prepared = buildSystemRunApprovalPlan({
+            command: ["python3", "-B", "./run.py"],
+            cwd: tmp,
+          });
+          expect(prepared.ok).toBe(true);
+          if (!prepared.ok) {
+            throw new Error("unreachable");
+          }
+          expect(prepared.plan.mutableFileOperand).toEqual({
+            argvIndex: 2,
+            path: fs.realpathSync(scriptPath),
+            sha256: expect.any(String),
+          });
+        },
+      });
+    },
+  );
+
+  it.runIf(process.platform !== "win32")("binds a direct lua script operand", () => {
+    withFakeRuntimeBin({
+      binName: "lua",
+      run: (tmp) => {
+        const scriptPath = path.join(tmp, "run.lua");
+        fs.writeFileSync(scriptPath, 'print("SAFE")\n');
+        const prepared = buildSystemRunApprovalPlan({
+          command: ["lua", "./run.lua"],
+          cwd: tmp,
+        });
+        expect(prepared.ok).toBe(true);
+        if (!prepared.ok) {
+          throw new Error("unreachable");
+        }
+        expect(prepared.plan.mutableFileOperand).toEqual({
+          argvIndex: 1,
+          path: fs.realpathSync(scriptPath),
+          sha256: expect.any(String),
+        });
+      },
+    });
+  });
+
+  it.runIf(process.platform !== "win32")("binds a versioned node alias script operand", () => {
+    withFakeRuntimeBin({
+      binName: "node20",
+      run: (tmp) => {
+        const scriptPath = path.join(tmp, "run.js");
+        fs.writeFileSync(scriptPath, 'console.log("SAFE");\n');
+        const prepared = buildSystemRunApprovalPlan({
+          command: ["node20", "./run.js"],
+          cwd: tmp,
+        });
+        expect(prepared.ok).toBe(true);
+        if (!prepared.ok) {
+          throw new Error("unreachable");
+        }
+        expect(prepared.plan.mutableFileOperand?.argvIndex).toBe(1);
+        expect(prepared.plan.mutableFileOperand?.path).toBe(fs.realpathSync(scriptPath));
+      },
+    });
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "rejects python eval forms that do not bind a concrete file",
+    () => {
+      withFakeRuntimeBin({
+        binName: "python3",
+        run: (tmp) => {
+          const prepared = buildSystemRunApprovalPlan({
+            command: ["python3", "-c", "print(1)"],
+            cwd: tmp,
+          });
+          expect(prepared).toEqual({
+            ok: false,
+            message: UNBOUND_INTERPRETER_MESSAGE,
+          });
+        },
+      });
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "rejects interpreter commands that name more than one local file",
+    () => {
+      withFakeRuntimeBin({
+        binName: "python3",
+        run: (tmp) => {
+          fs.writeFileSync(path.join(tmp, "a.py"), "print('a')\n");
+          fs.writeFileSync(path.join(tmp, "b.py"), "print('b')\n");
+          const prepared = buildSystemRunApprovalPlan({
+            command: ["python3", "-B", "./a.py", "./b.py"],
+            cwd: tmp,
+          });
+          expect(prepared).toEqual({
+            ok: false,
+            message: UNBOUND_INTERPRETER_MESSAGE,
+          });
+        },
+      });
+    },
+  );
+});
