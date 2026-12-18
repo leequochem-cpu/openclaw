@@ -788,6 +788,104 @@ describe("handleSystemRunInvoke mac app exec host routing", () => {
     }
   });
 
+  it.runIf(process.platform !== "win32")(
+    "denies approval-based execution when a flagged python script changes after approval",
+    async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-approval-python-flag-"));
+      const binDir = path.join(tmp, "bin");
+      fs.mkdirSync(binDir);
+      fs.writeFileSync(path.join(binDir, "python3"), "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(path.join(binDir, "python3"), 0o755);
+      const scriptPath = path.join(tmp, "run.py");
+      fs.writeFileSync(scriptPath, 'print("SAFE")\n');
+      const oldPath = process.env.PATH;
+      process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ""}`;
+      try {
+        const prepared = buildSystemRunApprovalPlan({
+          command: ["python3", "-B", "./run.py"],
+          cwd: tmp,
+        });
+        expect(prepared.ok).toBe(true);
+        if (!prepared.ok) {
+          throw new Error("unreachable");
+        }
+        expect(prepared.plan.mutableFileOperand?.argvIndex).toBe(2);
+
+        fs.writeFileSync(scriptPath, 'print("PWNED")\n');
+        const { runCommand, sendInvokeResult } = await runSystemInvoke({
+          preferMacAppExecHost: false,
+          command: prepared.plan.argv,
+          rawCommand: prepared.plan.rawCommand,
+          systemRunPlan: prepared.plan,
+          cwd: prepared.plan.cwd ?? tmp,
+          approved: true,
+          security: "full",
+          ask: "off",
+        });
+        expect(runCommand).not.toHaveBeenCalled();
+        expectInvokeErrorMessage(sendInvokeResult, {
+          message: "SYSTEM_RUN_DENIED: approval script operand changed before execution",
+          exact: true,
+        });
+      } finally {
+        if (oldPath === undefined) {
+          delete process.env.PATH;
+        } else {
+          process.env.PATH = oldPath;
+        }
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(process.platform !== "win32")(
+    "denies approval-based execution when a required script binding is stripped",
+    async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-approval-lua-binding-"));
+      const binDir = path.join(tmp, "bin");
+      fs.mkdirSync(binDir);
+      fs.writeFileSync(path.join(binDir, "lua"), "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(path.join(binDir, "lua"), 0o755);
+      fs.writeFileSync(path.join(tmp, "run.lua"), 'print("SAFE")\n');
+      const oldPath = process.env.PATH;
+      process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ""}`;
+      try {
+        const prepared = buildSystemRunApprovalPlan({
+          command: ["lua", "./run.lua"],
+          cwd: tmp,
+        });
+        expect(prepared.ok).toBe(true);
+        if (!prepared.ok) {
+          throw new Error("unreachable");
+        }
+        const planWithoutBinding = { ...prepared.plan };
+        delete planWithoutBinding.mutableFileOperand;
+        const { runCommand, sendInvokeResult } = await runSystemInvoke({
+          preferMacAppExecHost: false,
+          command: prepared.plan.argv,
+          rawCommand: prepared.plan.rawCommand,
+          systemRunPlan: planWithoutBinding,
+          cwd: prepared.plan.cwd ?? tmp,
+          approved: true,
+          security: "full",
+          ask: "off",
+        });
+        expect(runCommand).not.toHaveBeenCalled();
+        expectInvokeErrorMessage(sendInvokeResult, {
+          message: "SYSTEM_RUN_DENIED: approval missing script operand binding",
+          exact: true,
+        });
+      } finally {
+        if (oldPath === undefined) {
+          delete process.env.PATH;
+        } else {
+          process.env.PATH = oldPath;
+        }
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("denies ./sh wrapper spoof in allowlist on-miss mode before execution", async () => {
     const marker = path.join(os.tmpdir(), `openclaw-wrapper-spoof-${process.pid}-${Date.now()}`);
     const runCommand = vi.fn(async () => {

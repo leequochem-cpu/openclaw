@@ -30,9 +30,11 @@ Trust model note:
 - Gateway-authenticated callers are trusted operators for that Gateway.
 - Paired nodes extend that trusted operator capability onto the node host.
 - Exec approvals reduce accidental execution risk, but are not a per-user auth boundary.
-- Approved node-host runs also bind canonical execution context: canonical cwd, pinned executable
-  path when applicable, and interpreter-style script operands. If a bound script changes after
-  approval but before execution, the run is denied instead of executing drifted content.
+- Approved node-host runs bind canonical execution context: canonical cwd, pinned executable
+  path when applicable, and one concrete local script file for interpreter or runtime commands.
+  If that file changes after approval but before execution, the run is denied. If approval mode
+  cannot identify exactly one local file, the approval-backed run is denied instead of executing
+  unbound interpreter code.
 
 macOS split:
 
