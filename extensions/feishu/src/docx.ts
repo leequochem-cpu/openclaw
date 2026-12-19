@@ -1245,15 +1245,18 @@ export function registerFeishuDocTools(api: OpenClawPluginApi) {
   const registered: string[] = [];
   type FeishuDocExecuteParams = FeishuDocParams & { accountId?: string };
 
-  const getClient = (params: { accountId?: string } | undefined, defaultAccountId?: string) =>
-    createFeishuToolClient({ api, executeParams: params, defaultAccountId });
+  const getClient = (
+    params: { accountId?: string } | undefined,
+    defaultAccountId?: string,
+    requiredTool: "doc" | "scopes" = "doc",
+  ) => createFeishuToolClient({ api, executeParams: params, defaultAccountId, requiredTool });
 
   const getMediaMaxBytes = (
     params: { accountId?: string } | undefined,
     defaultAccountId?: string,
   ) =>
-    (resolveFeishuToolAccount({ api, executeParams: params, defaultAccountId }).config
-      ?.mediaMaxMb ?? 30) *
+    (resolveFeishuToolAccount({ api, executeParams: params, defaultAccountId, requiredTool: "doc" })
+      .config?.mediaMaxMb ?? 30) *
     1024 *
     1024;
 
@@ -1442,7 +1445,7 @@ export function registerFeishuDocTools(api: OpenClawPluginApi) {
         parameters: Type.Object({}),
         async execute() {
           try {
-            const result = await listAppScopes(getClient(undefined, ctx.agentAccountId));
+            const result = await listAppScopes(getClient(undefined, ctx.agentAccountId, "scopes"));
             return json(result);
           } catch (err) {
             return json({ error: err instanceof Error ? err.message : String(err) });

@@ -147,6 +147,7 @@ export function registerFeishuPermTools(api: OpenClawPluginApi) {
               api,
               executeParams: p,
               defaultAccountId,
+              requiredTool: "perm",
             });
             switch (p.action) {
               case "list":

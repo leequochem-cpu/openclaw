@@ -187,6 +187,7 @@ export function registerFeishuWikiTools(api: OpenClawPluginApi) {
               api,
               executeParams: p,
               defaultAccountId,
+              requiredTool: "wiki",
             });
             switch (p.action) {
               case "spaces":

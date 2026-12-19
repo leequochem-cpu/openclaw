@@ -26,6 +26,8 @@ function createConfig(params: {
     perm?: boolean;
   };
   defaultAccount?: string;
+  enabledA?: boolean;
+  enabledB?: boolean;
 }): OpenClawPluginApi["config"] {
   return {
     channels: {
@@ -34,11 +36,13 @@ function createConfig(params: {
         defaultAccount: params.defaultAccount,
         accounts: {
           a: {
+            enabled: params.enabledA,
             appId: "app-a",
             appSecret: "sec-a", // pragma: allowlist secret
             tools: params.toolsA,
           },
           b: {
+            enabled: params.enabledB,
             appId: "app-b",
             appSecret: "sec-b", // pragma: allowlist secret
             tools: params.toolsB,
@@ -47,6 +51,11 @@ function createConfig(params: {
       },
     },
   } as OpenClawPluginApi["config"];
+}
+
+function readToolError(result: unknown): string {
+  const details = (result as { details?: { error?: string } } | undefined)?.details;
+  return details?.error ?? "";
 }
 
 describe("feishu tool account routing", () => {
@@ -125,5 +134,71 @@ describe("feishu tool account routing", () => {
 
     expect(createFeishuClientMock.mock.calls[0]?.[0]?.appId).toBe("app-b");
     expect(createFeishuClientMock.mock.calls[1]?.[0]?.appId).toBe("app-a");
+  });
+
+  test("wiki tool refuses a disabled defaultAccount instead of using its credentials", async () => {
+    const { api, resolveTool } = createToolFactoryHarness(
+      createConfig({
+        defaultAccount: "b",
+        enabledB: false,
+        toolsA: { wiki: true },
+        toolsB: { wiki: true },
+      }),
+    );
+    registerFeishuWikiTools(api);
+
+    const tool = resolveTool("feishu_wiki", { agentAccountId: "a" });
+    const result = await tool.execute("call", { action: "search" });
+
+    expect(createFeishuClientMock).not.toHaveBeenCalled();
+    expect(readToolError(result)).toMatch(/disabled/i);
+  });
+
+  test("perm tool refuses an explicit disabled accountId", async () => {
+    const { api, resolveTool } = createToolFactoryHarness(
+      createConfig({
+        enabledB: false,
+        toolsA: { perm: true },
+        toolsB: { perm: true },
+      }),
+    );
+    registerFeishuPermTools(api);
+
+    const tool = resolveTool("feishu_perm", { agentAccountId: "a" });
+    const result = await tool.execute("call", { action: "list", accountId: "b" });
+
+    expect(createFeishuClientMock).not.toHaveBeenCalled();
+    expect(readToolError(result)).toMatch(/disabled/i);
+  });
+
+  test("bitable tool refuses a disabled contextual account", async () => {
+    const { api, resolveTool } = createToolFactoryHarness(
+      createConfig({
+        enabledB: false,
+      }),
+    );
+    registerFeishuBitableTools(api);
+
+    const tool = resolveTool("feishu_bitable_get_meta", { agentAccountId: "b" });
+    const result = await tool.execute("call-disabled", { url: "invalid-url" });
+
+    expect(createFeishuClientMock).not.toHaveBeenCalled();
+    expect(readToolError(result)).toMatch(/disabled/i);
+  });
+
+  test("drive tool refuses a selected account that disabled the drive family", async () => {
+    const { api, resolveTool } = createToolFactoryHarness(
+      createConfig({
+        toolsA: { drive: true },
+        toolsB: { drive: false },
+      }),
+    );
+    registerFeishuDriveTools(api);
+
+    const tool = resolveTool("feishu_drive", { agentAccountId: "b" });
+    const result = await tool.execute("call", { action: "list" });
+
+    expect(createFeishuClientMock).not.toHaveBeenCalled();
+    expect(readToolError(result)).toMatch(/disabled/i);
   });
 });
