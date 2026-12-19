@@ -199,6 +199,7 @@ export function registerFeishuDriveTools(api: OpenClawPluginApi) {
               api,
               executeParams: p,
               defaultAccountId,
+              requiredTool: "drive",
             });
             switch (p.action) {
               case "list":
